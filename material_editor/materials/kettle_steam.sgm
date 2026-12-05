@@ -1,0 +1,86 @@
+material kettle_steam
+
+// Steam jet erupting from the kettle's spout (kettle scene, resources/lua/kettle.lua).
+//
+//   - The spout is at 'origin' (pixels from the bottom left of the texture), the jet leaves it
+//     along 'angle', widens as it goes, and curls upward (buoyancy).
+//   - The steam is a fbm field flowing along the jet, cut in two flat paint layers (a shadow
+//     tone around a light one), like the convection plumes of kettle_boil.
+//   - 'amount' is the eruption: 0 nothing, small values a short puff at the spout, 1 the full
+//     jet. Toward its end the threshold rises: the jet breaks into separate puffs.
+//   - 'pressure' makes it faster, straighter and narrower near the spout (a whistle blast).
+//
+// Geometry in pixels of the texture (size), y going up.
+
+settings { blend: alpha, lighting: unlit, cull: none, preview: card }
+
+param float amount = 1.0 range(0, 1)                // eruption: length & thickness of the jet
+param float pressure = 0.5 range(0, 1)              // speed & straightness near the spout
+
+param vec2 size = vec2(900, 700)                    // texture size in pixels (keeps the puffs round)
+param vec2 origin = vec2(60, 60)                    // the spout, pixels from the bottom left
+param float angle = 35.0 range(-90, 90)             // jet direction, degrees above the horizontal (towards +x)
+param float length_max = 780.0 range(50, 1500)      // jet length at amount 1 (pixels)
+param float width_start = 12.0 range(1, 80)         // half-width at the spout (pixels)
+param float spread = 0.3 range(0, 1)                // half-width gained per pixel travelled
+param float buoyancy = 0.0007 range(0, 0.004)       // upward curl
+param float wobble = 22.0 range(0, 80)              // sideways sway of the jet (pixels)
+
+param float speed = 1.0 range(0, 4)
+param float puff_scale = 1.0 range(0.3, 3)          // size of the puffs
+param float breakup = 0.35 range(0, 0.8)            // how much the end of the jet breaks into puffs
+param float anim_fps = 12.0 range(0, 30)            // 0: smooth motion
+// Distance the puffs travelled (pixels). The host integrates it (+= speed * (110 + 360 * pressure)
+// * dt) when the pressure changes over time, else it would flow backward. -1: from the time.
+param float flow_clock = -1.0
+
+param color steam_light = #f3f1ea
+param color steam_shadow = #bfc6c3
+param float opacity = 0.95 range(0, 1)
+
+let t = Geometry.time
+let bt = anim_fps > 0.0 ? floor(t * anim_fps) / max(anim_fps, 0.001) : t
+let P = Geometry.uv * size - origin
+
+// Jet frame: along the direction, and across it (positive: to the left of the jet)
+let a = angle * 0.01745329
+let dir = vec2(cos(a), sin(a))
+let nrm = vec2(-dir.y, dir.x)
+let along0 = dot(P, dir)
+let across0 = dot(P, nrm)
+
+// Curl: the path rises by buoyancy * s² (s: distance along the jet). Rising moves a point
+// by dir.y along the jet and by dir.x across it: removed to get the distance to the path.
+let s_est = max(along0, 0.0)
+let s1 = max(along0 - dir.y * buoyancy * s_est * s_est, 0.0)
+let bend = buoyancy * s1 * s1
+let lat = across0 - dir.x * bend
+
+// Sway, growing away from the spout (the blast stays straight there)
+let wob = Noise.simplex(vec2(s1 * 0.005 - bt * speed * 0.7, bt * 0.25), range: signed) * wobble * Math.smoothstep(0.0, 300.0, s1)
+let latw = lat - wob
+
+let L = max(length_max * amount, 1.0)
+let half_w = width_start + spread * s1 * (1.0 - 0.45 * pressure)
+let radial = abs(latw) / max(half_w, 0.001)
+let core = 1.0 - radial                             // 1 on the axis, 0 at the edge
+
+// Puffs flowing along the jet, faster with the pressure
+let flow = flow_clock >= 0.0 ? flow_clock : bt * speed * (110.0 + 360.0 * pressure)
+let k = 0.011 / puff_scale
+let n = Noise.simplex(vec3((s1 - flow) * k, latw * k * 1.3, bt * 0.25), fractal: fbm, octaves: 3)
+let billow = Noise.simplex(vec3((s1 - flow * 0.8) * k * 2.4, latw * k * 2.4, bt * 0.4 + 7.0), fractal: fbm, octaves: 2)
+
+let started = Math.smoothstep(-6.0, 4.0, along0)    // nothing behind the spout
+let fade_end = 1.0 - Math.smoothstep(L * 0.45, L, s1)
+let blast = (1.0 - Math.smoothstep(0.0, 70.0, s1)) * Math.saturate(core * 2.0) * (0.3 + 0.5 * pressure)
+let dens = (core * 1.15 + (n - 0.5) * 1.1 + (billow - 0.5) * 0.5 + blast) * started * fade_end * Math.smoothstep(0.0, 0.04, amount)
+
+// Two flat layers; the threshold rises toward the end: the jet breaks into puffs
+let far = Math.smoothstep(0.0, L, s1)
+let th = Math.lerp(0.12, 0.12 + breakup, far)
+let layer1 = Math.smoothstep(th, th + 0.03, dens)
+let layer2 = Math.smoothstep(th + 0.22, th + 0.25, dens)
+
+output.color = Color.mix(steam_shadow, steam_light, layer2)
+output.alpha = Math.saturate(layer1 * opacity * Math.lerp(1.0, 0.6, far))

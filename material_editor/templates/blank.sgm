@@ -1,0 +1,10 @@
+material blank
+
+// A new material. Every node is listed in the Nodes tab (and in README.md).
+// Outputs: color, alpha, emission, normal, roughness, metallic.
+
+settings { lighting: lit }
+
+param color base_color = #c8c8c8
+
+output.color = base_color

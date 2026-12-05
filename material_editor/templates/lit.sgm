@@ -1,0 +1,21 @@
+material lit
+
+// Lit procedural material: noise-tinted color, bumpy surface, fresnel rim.
+
+settings { lighting: lit, preview: teapot.obj }
+
+param color color_a = #a85a32
+param color color_b = #f0c890
+param float scale = 4.0 range(0.5, 20)
+param float bump = 0.6 range(0, 1)
+param float roughness = 0.45 range(0, 1)
+param color rim_color = #ffe0b0
+param float rim = 0.5 range(0, 2)
+
+let p = Geometry.position(space: object) * scale
+let n = Noise.simplex(p, fractal: fbm, octaves: 4)
+
+output.color = Math.lerp(color_a, color_b, n)
+output.normal = Vector.bump(height: n * 0.05, strength: bump)
+output.roughness = roughness
+output.emission = rim_color * Geometry.fresnel(ior: 1.3) * rim

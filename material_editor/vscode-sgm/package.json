@@ -1,0 +1,27 @@
+{
+  "name": "sgm-language",
+  "displayName": "SGM Shader Language",
+  "description": "Syntax highlighting for Summergasm material scripts (.sgm)",
+  "version": "0.1.0",
+  "publisher": "summergasm",
+  "engines": { "vscode": "^1.60.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "sgm",
+        "aliases": ["SGM", "sgm"],
+        "extensions": [".sgm"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "sgm",
+        "scopeName": "source.sgm",
+        "path": "./syntaxes/sgm.tmLanguage.json",
+        "embeddedLanguages": { "meta.embedded.block.glsl": "glsl" }
+      }
+    ]
+  }
+}

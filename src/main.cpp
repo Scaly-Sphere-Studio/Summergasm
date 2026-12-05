@@ -4,6 +4,7 @@
 #include "SignalManager.hpp"
 #include "Settings.hpp"
 #include "Transition.hpp"
+#include "MaterialEditorHost.hpp"
 
 GlobalData::GlobalData() : _lua(std::make_unique<sol::state>()) {}
 GlobalData::~GlobalData() = default;
@@ -21,6 +22,8 @@ void free_imgui_objects();
 
 void exitSummergasm(int status)
 {
+    // Its window & GL objects go before the game windows
+    material_editor_free();
     free_imgui_objects();
     mylua_free_dialog();
     MapOverlay::free();
@@ -126,6 +129,8 @@ int main(void) try
             print_settings();
         if (g->ui_display)
             print_imgui();
+        // Its own window, ImGui frame & present (nothing when closed)
+        material_editor_update();
         g->window->printFrame();
         g->ui_window->printFrame();
     }

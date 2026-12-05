@@ -1,0 +1,14 @@
+material unlit
+
+// Unlit textured material with a tint, for sprites, cards & UI planes.
+
+settings { blend: alpha, lighting: unlit, cull: none, preview: card }
+
+texture albedo = "card.png"
+param color tint = #ffffff
+param float opacity = 1.0 range(0, 1)
+
+let base = Texture.sample(albedo, Geometry.uv)
+
+output.color = base.rgb * tint
+output.alpha = base.a * opacity

@@ -1,0 +1,26 @@
+module uv_fx
+
+// UV animation helpers.  import "uv_fx"  then  uv_fx.wobble(Geometry.uv)
+
+// Scrolls over time
+fn scroll(vec2 uv, vec2 speed = vec2(0.1, 0.0)) -> vec2 {
+    return uv + Geometry.time * speed
+}
+
+// Sine wobble, e.g. underwater or heat
+fn wobble(vec2 uv, float amount = 0.01, float speed = 2.0, float frequency = 8.0) -> vec2 {
+    let t = Geometry.time * speed
+    return uv + vec2(sin(uv.y * frequency + t), cos(uv.x * frequency + t)) * amount
+}
+
+// Noisy heat haze distortion
+fn heat_haze(vec2 uv, float strength = 0.01, float speed = 1.0, float scale = 6.0) -> vec2 {
+    let n = Noise.simplex(vec3(uv * scale, Geometry.time * speed), range: signed)
+    let m = Noise.simplex(vec3(uv * scale + 17.0, Geometry.time * speed), range: signed)
+    return uv + vec2(n, m) * strength
+}
+
+// Sprite sheet played over time (tiles from the top left)
+fn flipbook_time(vec2 uv, float columns = 4, float rows = 4, float fps = 12) -> vec2 {
+    return UV.flipbook(uv, width: columns, height: rows, tile: floor(Geometry.time * fps))
+}

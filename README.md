@@ -237,6 +237,38 @@ Distances are from the camera.
 | `focus_far` | `distance` | Far end of the sharp band (pushes the near one if needed). `focus_near(0) focus_far(math.huge)`: all sharp |
 | `focus_move` | `delta` | Move the sharp band, away from the camera if positive |
 
+### Material editor
+
+Script-based shader graphs compiled to GLSL, previewed in their own window.
+Language, nodes & standalone app: [material_editor/README.md](material_editor/README.md).
+
+| Function | Arguments | Description |
+|---|---|---|
+| `material_editor` | `[name]` | Open `material_editor/materials/<name>.sgm` (or a path), default: `card_burn` |
+| `material_editor_new` | `name, [template]` | Create `materials/<name>.sgm` from a template (`blank`, `unlit`, `lit`, `dissolve`) & open it |
+| `material_editor_on_compiled` | `[function(name, shader, uniforms)]` | Called after each successful compile with the `GL.Shaders` & the uniform of each param / texture. No argument: removes it |
+| `material_editor_close` | | Close the editor window |
+
+#### `MaterialTexture`
+
+A material drawn into a texture each frame, to show on a plane (see [inc/MaterialTexture.hpp](inc/MaterialTexture.hpp), used by [kettle.lua](resources/lua/kettle.lua)). `Geometry.uv` covers the texture like a card. The file & its imports are hot reloaded when saved (the last good version stays if a compile fails).
+
+| Member | Arguments | Description |
+|---|---|---|
+| `MaterialTexture.new` | `name, width, height` | `material_editor/materials/<name>.sgm` (or a path), texture size in pixels |
+| `.texture` | *read-only* | The result, e.g. `GL.Plane.new(m.texture)` |
+| `:update` | `dt` | Advance the time, reload if saved, draw. Call it every frame |
+| `:render` | | Draw without advancing the time |
+| `:set` | `name, value` | A param: number, bool, `vec2` or `vec3` (colors). `false` if unknown |
+| `:get` / `:getVector` | `name` | Current value: number / `x, y, z, w` |
+| `:reset` / `:has` | `name` | Back to the default / the param exists |
+| `.params` | *read-only* | Param names |
+| `:setTexture` | `name, [texture]` | Replace a texture of the material, `nil`: back to its file |
+| `.time`, `.speed` | number | `Geometry.time` & its rate |
+| `.auto_reload` | bool | Reload when saved (default `true`) |
+| `:reload` | | Compile again, `false` on errors |
+| `.ready`, `.errors` | *read-only* | A version is drawable, errors of the last compile |
+
 ### Game state (`game`)
 
 Values kept for the whole game and saved with it: strings, integers or booleans.

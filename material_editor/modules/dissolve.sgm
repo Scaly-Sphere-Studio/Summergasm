@@ -1,0 +1,138 @@
+module dissolve
+
+// Burn / dissolve effects.
+//
+//   import "dissolve"
+//   texture card = "card.png"
+//   use dissolve.burn(albedo: card) as burn     // params appear as burn.progress, burn.glow, ...
+//
+// After the 'use', burn.field, burn.cut, burn.edge & burn.alive can be read.
+// burn_sweep is the same effect along a linear gradient (a progress bar that burns
+// the whole card), it also exports burn.gradient.
+
+// Noise of the burn front, in [0, 1]: domain-warped fbm simplex, contrast boosted
+fn burn_noise(vec2 uv, float scale = 3.5, float warp = 0.12, int seed = 1337) -> float {
+    let p = Noise.warp(uv * scale, amplitude: warp * scale, seed: seed, type: gradient, fractal: progressive)
+    let n = Noise.simplex(p, fractal: fbm, octaves: 5, seed: seed)
+    return Math.saturate((n - 0.5) * 1.7 + 0.5)
+}
+
+// Burn field: low values burn first. Noise mixed with the distance to the
+// ignition point 'origin' (spread 0: pure noise, 1: circular front)
+fn mask(vec2 uv, vec2 origin = vec2(0.5, -0.1), float spread = 0.45, float scale = 3.5, float warp = 0.12) -> float {
+    let d = Math.saturate(distance(uv, origin) / 1.2)
+    return Math.lerp(burn_noise(uv, scale, warp), d, spread)
+}
+
+// Linear gradient across the card, in [0, 1]: 0 on the side the fire starts from,
+// 1 on the opposite side. 'angle' is the direction the fire travels, in degrees
+// (0: left to right, 90: v = 0 to v = 1). Normalized so the corners are exactly 0 & 1
+fn sweep(vec2 uv, float angle = 90) -> float {
+    let a = Math.radians(angle)
+    let dir = vec2(cos(a), sin(a))
+    let extent = abs(dir.x) + abs(dir.y)
+    return Math.saturate(dot(uv - 0.5, dir) / extent + 0.5)
+}
+
+// Burn field following a gradient: 'raggedness' 0 gives a straight front,
+// 1 pure noise. The noise only bends the front, the gradient keeps it sweeping
+fn sweep_mask(vec2 uv, float angle = 90, float raggedness = 0.35, float scale = 3.5, float warp = 0.12) -> float {
+    return Math.lerp(sweep(uv, angle), burn_noise(uv, scale, warp), raggedness)
+}
+
+// Threshold of the field for a progress in [0, 1]: nothing touched at 0, all burnt at 1
+// (the cut overshoots 1 a little so fields saturated at 1.0 burn too)
+fn cut(float progress, float edge_width, float char_width) -> float {
+    let margin = edge_width + char_width
+    return progress * (1.0 + margin + 0.01) - margin
+}
+
+// 1 at the burn front, fading to 0 at 'width' from it, 0 in the burnt part
+fn edge_band(float field, float cut, float width) -> float {
+    let t = (field - cut) / max(width, 0.0001)
+    return (1.0 - Math.smoothstep(0.0, 1.0, t)) * Math.step(0.0, t)
+}
+
+// Burning paper / card: charred border, glowing flickering edge, holes (alpha)
+template burn {
+    texture albedo
+    param float progress = 0.0 range(0, 1)
+    param float edge_width = 0.05 range(0.005, 0.25)
+    param float char_width = 0.12 range(0.0, 0.4)
+    param float noise_scale = 3.5 range(0.5, 12)
+    param float warp = 0.12 range(0, 0.5)
+    param float spread = 0.45 range(0, 1)
+    param vec2 origin = vec2(0.5, -0.1)
+    param color edge_color = #ff5a00
+    param color ember_color = #ffd84a
+    param color char_color = #1a0d05
+    param float glow = 4.0 range(0, 12)
+    param float flicker = 0.35 range(0, 1)
+
+    let uv = Geometry.uv
+    export let field = mask(uv, origin, spread, noise_scale, warp)
+    export let cut = cut(progress, edge_width, char_width)
+    export let edge = edge_band(field, cut, edge_width)
+    export let alive = Math.smoothstep(cut - 0.004, cut + 0.004, field)
+    let charring = 1.0 - Math.smoothstep(cut + edge_width, cut + edge_width + char_width, field)
+    let base = Texture.sample(albedo, uv)
+    let crackle = 1.0 - flicker + flicker * 2.0 * Noise.simplex(vec3(uv * 18.0, Geometry.time * 1.5), seed: 7)
+    let fire = Color.ramp(edge, [0.0: #000000, 0.25: #5a0a00, 0.55: edge_color, 0.8: ember_color, 1.0: #fff6d8])
+
+    output.color = Color.mix(base.rgb, char_color, charring * 0.9)
+    output.emission = fire * edge * glow * crackle * alive
+    output.alpha = base.a * alive
+}
+
+// Same burning card, but the fire sweeps across the card along a gradient, like a
+// progress bar: progress 0 is intact, 0.5 about half burnt, 1 completely burnt
+template burn_sweep {
+    texture albedo
+    param float progress = 0.0 range(0, 1)
+    param float angle = 90 range(0, 360)
+    param float raggedness = 0.35 range(0, 1)
+    param float edge_width = 0.05 range(0.005, 0.25)
+    param float char_width = 0.12 range(0.0, 0.4)
+    param float noise_scale = 3.5 range(0.5, 12)
+    param float warp = 0.12 range(0, 0.5)
+    param color edge_color = #ff5a00
+    param color ember_color = #ffd84a
+    param color char_color = #1a0d05
+    param float glow = 4.0 range(0, 12)
+    param float flicker = 0.35 range(0, 1)
+
+    let uv = Geometry.uv
+    export let gradient = sweep(uv, angle)
+    export let field = sweep_mask(uv, angle, raggedness, noise_scale, warp)
+    export let cut = cut(progress, edge_width, char_width)
+    export let edge = edge_band(field, cut, edge_width)
+    export let alive = Math.smoothstep(cut - 0.004, cut + 0.004, field)
+    let charring = 1.0 - Math.smoothstep(cut + edge_width, cut + edge_width + char_width, field)
+    let base = Texture.sample(albedo, uv)
+    let crackle = 1.0 - flicker + flicker * 2.0 * Noise.simplex(vec3(uv * 18.0, Geometry.time * 1.5), seed: 7)
+    let fire = Color.ramp(edge, [0.0: #000000, 0.25: #5a0a00, 0.55: edge_color, 0.8: ember_color, 1.0: #fff6d8])
+
+    output.color = Color.mix(base.rgb, char_color, charring * 0.9)
+    output.emission = fire * edge * glow * crackle * alive
+    output.alpha = base.a * alive
+}
+
+// Plain dissolve into a colored glow (no charring), for teleport / fade effects
+template glow_dissolve {
+    texture albedo
+    param float progress = 0.0 range(0, 1)
+    param float edge_width = 0.04 range(0.005, 0.2)
+    param float noise_scale = 6.0 range(0.5, 20)
+    param color glow_color = #3fd8ff
+    param float glow = 5.0 range(0, 12)
+
+    let uv = Geometry.uv
+    export let field = burn_noise(uv, noise_scale, 0.05)
+    export let cut = cut(progress, edge_width, 0.0)
+    export let edge = edge_band(field, cut, edge_width)
+    let base = Texture.sample(albedo, uv)
+
+    output.color = base.rgb
+    output.emission = glow_color * edge * glow
+    output.alpha = base.a * Math.step(cut, field)
+}

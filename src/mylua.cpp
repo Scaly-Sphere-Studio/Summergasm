@@ -7,7 +7,9 @@
 #include "SignalManager.hpp"
 #include "Transition.hpp"
 #include "Painter.hpp"
+#include "MaterialTexture.hpp"
 #include "CameraLens.hpp"
+#include "MaterialEditorHost.hpp"
 #include "renpy/RenpyParser.h"
 
 #include <algorithm>
@@ -586,6 +588,11 @@ static std::map<std::string, LuaCommandHelp> const lua_commands_help{
     { "focus_near",         { "distance",               "Near end of the sharp band (pushes the far one if needed)" } },
     { "focus_far",          { "distance",               "Far end of the sharp band (pushes the near one if needed). focus_near(0) focus_far(math.huge): all sharp" } },
     { "focus_move",         { "delta",                  "Move the sharp band, away from the camera if positive" } },
+    // Material editor (material_editor/ folder, see material_editor/README.md)
+    { "material_editor",    { "[name]",                 "Open the material editor window on material_editor/materials/<name>.sgm (or a path), default: card_burn" } },
+    { "material_editor_new", { "name, [template]",      "Create material_editor/materials/<name>.sgm from a template (blank, unlit, lit, dissolve) & open it" } },
+    { "material_editor_on_compiled", { "[function(name, shader, uniforms)]", "Called after each successful compile with the GL.Shaders & the uniform name of each param/texture. No argument: removes it" } },
+    { "material_editor_close", { "",                    "Close the material editor window" } },
 };
 
 // Sorted names of the files in assets/<folder>, empty if it doesn't exist
@@ -1084,6 +1091,7 @@ bool setup_lua()
     g->lua().open_libraries(sol::lib::base, sol::lib::string, sol::lib::math, sol::lib::debug);
     sol::state& lua = g->lua();
     lua_setup_other_libs(lua);
+    material_editor_setup_lua(lua);
 
     // Frame clock, updated before the scenes run, see update_lua_clock()
     lua["dt"] = 0.0;
@@ -1523,6 +1531,58 @@ bool setup_lua()
     painter["update"] = &Painter::update;
     painter["reset"] = &Painter::reset;
     painter["points"] = sol::readonly_property(&Painter::getPointCount);
+
+    // Material of the material editor drawn into a texture, see MaterialTexture.hpp
+    // MaterialTexture.new(name, width, height): name in material_editor/materials/
+    // (".sgm" optional) or a path, size in pixels of the texture
+    auto material_texture = lua.new_usertype<MaterialTexture>("MaterialTexture", sol::factories(
+        [](std::string const& name, int width, int height) {
+            return MaterialTexture::create(name, width, height);
+        }));
+    // The drawn material: a texture, e.g. GL.Plane.new(material.texture)
+    material_texture["texture"] = sol::readonly_property(&MaterialTexture::getTexture);
+    // set(name, value): number, bool, vec2 or vec3. false if the material has no such param
+    material_texture["set"] = [](MaterialTexture& m, std::string const& name, sol::object const& value) {
+        glm::vec4 v(0.f);
+        if (value.is<bool>())
+            v.x = value.as<bool>() ? 1.f : 0.f;
+        else if (value.is<double>())
+            v.x = static_cast<float>(value.as<double>());
+        else if (value.is<glm::vec2>())
+            v = glm::vec4(value.as<glm::vec2>(), 0.f, 0.f);
+        else if (value.is<glm::vec3>())
+            v = glm::vec4(value.as<glm::vec3>(), 0.f);
+        else {
+            LOG_CTX_ERR("MaterialTexture:set", "'" + name + "': expects a number, a bool, a vec2 or a vec3");
+            return false;
+        }
+        return m.setParam(name, v);
+    };
+    // get(name): number (the x of vectors), getVector(name): x, y, z, w
+    material_texture["get"] = [](MaterialTexture const& m, std::string const& name) {
+        return m.getParam(name).x;
+    };
+    material_texture["getVector"] = [](MaterialTexture const& m, std::string const& name) {
+        glm::vec4 const v = m.getParam(name);
+        return std::make_tuple(v.x, v.y, v.z, v.w);
+    };
+    material_texture["reset"] = &MaterialTexture::resetParam;
+    material_texture["has"] = &MaterialTexture::hasParam;
+    material_texture["params"] = sol::readonly_property([](MaterialTexture const& m) {
+        return sol::as_table(m.getParamNames());
+    });
+    // setTexture(name, [texture]): replaces a texture of the material, nil: back to its file
+    material_texture["setTexture"] = [](MaterialTexture& m, std::string const& name, sol::optional<GL::Texture*> texture) {
+        return m.setTextureOverride(name, texture && *texture ? GL::Texture::get(*texture) : nullptr);
+    };
+    material_texture["time"] = &MaterialTexture::time;
+    material_texture["speed"] = &MaterialTexture::speed;
+    material_texture["auto_reload"] = &MaterialTexture::auto_reload;
+    material_texture["reload"] = &MaterialTexture::reload;
+    material_texture["update"] = &MaterialTexture::update;
+    material_texture["render"] = &MaterialTexture::render;
+    material_texture["ready"] = sol::readonly_property(&MaterialTexture::isReady);
+    material_texture["errors"] = sol::readonly_property(&MaterialTexture::getErrors);
 
     // City map over the scene (M key), see MapOverlay.hpp
     sol::table map_overlay = lua.create_named_table("map_overlay");

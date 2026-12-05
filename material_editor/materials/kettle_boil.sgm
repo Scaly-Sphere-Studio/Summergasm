@@ -1,0 +1,418 @@
+material kettle_boil
+
+// Glass kettle full of water, painted over the kettle artwork (resources/assets/kettle).
+// For now: the low temperature stage only.
+//
+//   - liquid_full.png is the painted water; its light ellipse is the reflection decal of
+//     the bottom of the kettle.
+//   - The water is cut at water_level by the water line: an ellipse (same perspective as
+//     the bottom decal) whose rim carries a bit of the bottom decal, plus a pale meniscus.
+//   - Bubbles form on the glass, mostly near the bottom, wait a little, then go straight up. Each one
+//     is a light blob (the water reflection) followed by a dark blob, looking elongated
+//     near the bottom where the glass curves away. They stop on the projection of the
+//     water line (front wall: the front arc, back wall: the back arc, seen through the
+//     water), linger there drifting slightly along the line, then fade and form again elsewhere.
+//   - kettle_lineart.png (the ink outline, spout on the left) is drawn on top.
+//
+// Geometry is in pixels of the artwork (art_size), y going down, as measured on the PNGs:
+// the kettle is a stack of ellipses whose half-width follows the belly profile and whose
+// height / width ratio is the one of the bottom decal.
+
+settings { blend: alpha, lighting: unlit, cull: none, preview: card }
+
+texture liquid = "../../resources/assets/kettle/liquid_full.png"
+texture outline = "../../resources/assets/kettle/kettle_lineart.png"
+param float outline_opacity = 1.0 range(0, 1)     // line art on top (kettle_lineart.png, "Layer 4" of kettle.clip)
+
+param float water_level = 0.6 range(0, 1)          // 0: bottom decal, 1: top of the liquid art
+
+// Heat: painterly convection in the water (0: still water)
+param float heat = 0.0 range(0, 1)
+param float heat_plumes = 0.6 range(0, 1)           // opacity of the rising plumes at full heat
+param float heat_shimmer = 4.0 range(0, 12)         // refraction wobble of the painted water at full heat (pixels)
+param float heat_rise = 1.0 range(0, 4)             // speed of the plumes
+param float heat_scale = 1.0 range(0.3, 3)          // size of the plumes
+param float liquid_flow = 2.5 range(0, 15)          // drift of the painted liquid in still water (pixels)
+param float liquid_flow_hot = 9.0 range(0, 30)      // ... and at full heat
+param float flow_speed = 1.0 range(0, 4)
+param color heat_color = #4f6b61
+param color heat_light = #7f9c8f
+
+// Bubbles
+param float bubble_count = 42.0 range(0, 128)
+param float bubble_size = 6.0 range(2, 16)          // radius, pixels
+param float bubble_irregularity = 0.22 range(0, 0.6) // wobbly outlines (0: clean ovals)
+param float stop_depth = 40.0 range(0, 150)         // bubbles stop between the water line and this far under it (pixels)
+param float rise_speed = 1.0 range(0.1, 4)
+param float wait = 0.45 range(0, 0.9)               // part of the time before the water line spent waiting at the bottom
+param float rise_ease = 10.0 range(0.01, 20)        // exponential ease-in of the rise: ~0 linear, 10 easeInExpo, 20 a sudden dart
+param float linger = 0.35 range(0.05, 0.7)          // part of a bubble's life spent on the water line
+param float drift = 0.12 range(0, 0.6)              // slide along the water line (radians around the kettle)
+param float bottom_stretch = 1.4 range(0, 3)
+param float bottom_mirror = 0.8 range(0, 1)         // doubles mirrored by the curved bottom of the glass
+param float mirror_height = 50.0 range(0, 120)      // the mirror arc, pixels above the bottom decal
+param float mirror_fade = 35.0 range(5, 120)        // how far a bubble rises before its double is gone (pixels)
+param float back_dim = 0.45 range(0, 1)            // bubbles of the back wall, seen through the water
+param float anim_fps = 12.0 range(0, 30)            // 0: smooth motion
+
+// Clocks of the motions whose speed follows the heat (or rise_speed / ripple_speed). time * speed
+// runs backward when the speed drops (bubbles going down as the heat decreases): a host
+// changing them over time integrates each clock (clock += speed * dt, at anim_fps) and sets it.
+// -1: time * speed (the editor preview, fixed params).
+param float bubble_clock = -1.0                     // speed: rise_speed
+param float heat_clock = -1.0                       // speed: heat_rise * (0.03 + 0.09 * heat)
+param float flow_clock = -1.0                       // speed: flow_speed * (0.06 + 0.12 * heat)
+param float wave_clock = -1.0                       // speed: 0.25 + 0.6 * heat
+param float ripple_clock = -1.0                     // speed: ripple_speed * (0.6 + 0.8 * heat)
+
+// Water line
+param float waterline_decal = 0.85 range(0, 1)       // copy of the bottom of the kettle on the water surface
+param float waterline_shift = 1.4 range(0, 3)        // how far down the copy goes when full (surface half-heights)
+param float meniscus_width = 2.0 range(0, 6)        // pixels
+param float ripple = 1.5 range(0, 8)                // pixels
+param float surface_tint = 0.08 range(0, 0.5)
+param float ripple_strength = 0.8 range(0, 1)        // heat ripples: rings spreading on the surface
+param float ripple_count = 200.0 range(1, 500)       // ripples at once at full heat (grows with the heat up to that)
+param float ripple_speed = 1.0 range(0.1, 4)
+param float ripple_width = 2.5 range(0.5, 8)          // ring thickness (pixels)
+param float ripple_chop = 2.5 range(0, 8)            // choppy waterline at full heat (pixels)
+param color ripple_dark = #1f2c27
+
+// Colors
+param color bubble_light = #a9c3b6
+param color bubble_dark = #0e1613
+param color highlight = #c3d6cb
+param color surface_color = #6f8c82
+param color glass_color = #d4e9ec
+param float glass_opacity = 0.05 range(0, 0.5)
+
+// Artwork measurements (pixels, y down)
+param vec2 art_size = vec2(800, 959)
+param vec2 floor_center = vec2(426, 710)            // bottom decal ellipse
+param vec2 floor_radii = vec2(231, 67)
+param float liquid_top = 215.0
+param float wall_x = 410.0                          // axis of the kettle
+param vec2 belly = vec2(317, 570)                   // widest half-width & its height
+param vec2 wall_curve = vec2(413, 245)              // profile falloff above & below the belly
+
+// --- Kettle profile ---------------------------------------------------------------------
+
+// Half-width of the inner wall at height y (pixels, y down).
+// prof: x = belly half-width, y = belly height, z / w = falloff above / below.
+glsl fn float kettle_radius(float y, vec4 prof) {
+    float k = y < prof.y ? prof.z : prof.w;
+    float d = (y - prof.y) / k;
+    return prof.x * sqrt(max(1.0 - d * d, 0.04)) * 0.97;
+}
+
+// --- Bubbles ----------------------------------------------------------------------------
+
+// Coverage of the bubbles at P: x / y = light / dark blobs on the front wall,
+// z / w = light / dark blobs on the back wall. Each track lives in cycles: forms (on a
+// random spot of the wall, mostly low), waits, rises straight up, stops on the water line,
+// drifts along it, fades, and forms again somewhere else.
+// The wall profile is the same as kettle_radius (inlined: raw functions can't call each other).
+glsl fn vec4 kettle_bubbles(vec2 P, float t, float count, float size, float speed, float wait, float ease, float irregular, float depth, float mirror, float mirror_h, float mirror_fade, float linger, float drift, float stretch, float water_y, float floor_y, float cx, vec4 prof, float tilt) {
+    vec4 acc = vec4(0.0);
+    float rise_end = clamp(0.9 - linger, 0.15, 0.85);
+    for (int i = 0; i < 128; ++i) {
+        if (float(i) >= count)
+            break;
+        float fi = float(i);
+
+        // Track: its own period & phase
+        float hp = fract(sin(fi * 12.9898 + 4.1) * 43758.5453);
+        float hq = fract(sin(fi * 78.233 + 1.7) * 43758.5453);
+        float period = mix(6.0, 13.0, hp) / max(speed, 0.01);
+        float lt = t / period + hq;
+        float cyc = floor(lt);
+        float u = lt - cyc;
+
+        float life = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.9, 0.98, u));
+        if (life <= 0.0)
+            continue;
+
+        // Life: new spot every cycle (pcg4d hash)
+        uvec4 v = uvec4(uint(i), uint(cyc), 0x9E37u, 0x85EBu) * 1664525u + 1013904223u;
+        v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+        v ^= v >> 16u;
+        v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+        vec4 r = vec4(v) * (1.0 / 4294967295.0);
+
+        // Where it stops: under the water line, at its own depth (most stay close to the line)
+        float h4 = fract(r.z * 53.91);
+        float stop_y = min(water_y + depth * h4 * h4, floor_y - 50.0);
+
+        // Waits on the glass near the bottom, then goes straight up to where it stops
+        float y0 = mix(floor_y - max(45.0, mirror_h + 10.0), stop_y, 0.5 * r.y * r.y * r.y);
+        float wait_end = rise_end * clamp(wait * mix(0.7, 1.3, r.w), 0.0, 0.9);
+        float pr = clamp((u - wait_end) / max(rise_end - wait_end, 0.001), 0.0, 1.0);
+        // Exponential ease-in: crawls, then shoots up to the water line.
+        // pe = (2^(k x) - 1) / (2^k - 1); 'moving' is its speed normalized to 1 at the top
+        // (2^(k (x - 1))), it stretches the dark blob behind.
+        float k = max(ease, 0.01);
+        float pe = (exp2(k * pr) - 1.0) / (exp2(k) - 1.0);
+        float moving = pr < 1.0 ? exp2(k * (pr - 1.0)) : 0.0;
+        float y = mix(y0, stop_y, pe);
+
+        // Around the kettle, sliding along the water line while it lingers
+        float th = (r.x * 2.0 - 1.0) * 3.14159265;
+        th += (r.z < 0.5 ? -1.0 : 1.0) * drift * smoothstep(rise_end, 1.0, u);
+        float sn = sin(th);
+        float cs = cos(th);
+        float kc = y < prof.y ? prof.z : prof.w;
+        float dc = (y - prof.y) / kc;
+        float R = prof.x * sqrt(max(1.0 - dc * dc, 0.04)) * 0.97;
+
+        float rs = size * mix(0.6, 1.3, fract(r.z * 7.31)) * mix(0.35, 1.0, life);
+        float back = cs < 0.0 ? 1.0 : 0.0;
+        // Foreshortened on the sides, elongated near the bottom where the glass curves away
+        float sx = mix(0.45, 1.0, abs(cs));
+        float sy = 1.0 + stretch * smoothstep(floor_y - 120.0, floor_y, y) * abs(cs);
+        // Flattened oval of its own (clinging to the glass), stretched along the motion while it darts
+        float h1 = fract(r.x * 13.71);
+        float h2 = fract(r.y * 29.37);
+        float h3 = fract(r.w * 41.13);
+        float flat_ = mix(0.5, 0.85, h1);
+        vec2 rad = vec2(sx * (1.0 - 0.35 * moving), sy * flat_ * (1.0 + 1.8 * moving)) * rs * mix(1.0, 0.8, back);
+
+        // Projection on the wall; the bubble sits just under the line it stops at
+        vec2 c = vec2(cx + R * sn, y + R * tilt * cs + rs * 1.3);
+        float reach = max(rad.x, rad.y) * (1.0 + irregular) * 4.0;
+
+        // Mirror of the curved bottom of the glass: the arc of the wall at height floor_y - mirror_h.
+        // A bubble above it gets a flipped, squashed double as far under the arc as it is above:
+        // when the bubble rises its double drops and fades. Stronger & longer on the bottom
+        // sides, where the glass curves the most.
+        float ym = floor_y - mirror_h;
+        float km = ym < prof.y ? prof.z : prof.w;
+        float dmr = (ym - prof.y) / km;
+        float am = ym + prof.x * sqrt(max(1.0 - dmr * dmr, 0.04)) * 0.97 * tilt * cs;
+        float gap = am - c.y;
+        float side = sn * sn;
+        float mw = mirror * smoothstep(0.0, 3.0, gap) * mix(0.6, 1.0, side) * exp(-max(gap, 0.0) / (mirror_fade * mix(0.5, 1.6, side)));
+        float squash = 0.6;
+
+        // Slight random tilt (less while darting: it lines up with the motion)
+        float ang = (h2 - 0.5) * (1.0 - moving);
+        mat2 rot = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
+        // Light blob ahead, dark blob following below it (further while it darts)
+        vec2 lag = vec2((r.w - 0.5) * 0.6, 0.7 + 1.4 * moving) * rad;
+
+        for (int m = 0; m < 2; ++m) {
+            vec2 d = P - c;
+            float w = life;
+            if (m == 1) {
+                if (mw <= 0.002)
+                    break;
+                d = P - vec2(c.x, am + gap * squash);
+                d.y = -d.y / squash;                         // flipped & squashed
+                w *= mw * smoothstep(am - 1.0, am + 2.0, P.y); // only under the arc
+            }
+            if (abs(d.x) > reach || abs(d.y) > reach)
+                continue;
+            vec2 ql = rot * d;
+            vec2 qk = rot * (d - lag);
+            // Irregular outlines: a few harmonics with random phases, different for each blob
+            float al = atan(ql.y, ql.x);
+            float ak = atan(qk.y, qk.x);
+            float wl = 1.0 + irregular * (0.5 * sin(2.0 * al + h1 * 37.0) + 0.3 * sin(3.0 * al + h2 * 53.0) + 0.2 * sin(5.0 * al + h3 * 71.0));
+            float wk = 1.0 + irregular * (0.5 * sin(2.0 * ak + h3 * 43.0) + 0.3 * sin(3.0 * ak + h1 * 61.0) + 0.2 * sin(4.0 * ak + h2 * 29.0));
+            float dl = length(ql / (rad * 0.8)) / wl;
+            float dk = length(qk / (rad * 0.95)) / wk;
+            vec2 cov = vec2(1.0 - smoothstep(0.8, 1.0, dl), 1.0 - smoothstep(0.8, 1.0, dk)) * w;
+            if (back > 0.5)
+                acc.zw = max(acc.zw, cov);
+            else
+                acc.xy = max(acc.xy, cov);
+        }
+    }
+    return acc;
+}
+
+// --- Ripples ----------------------------------------------------------------------------
+
+// Rings spreading on the water surface, in surface coordinates e (unit disk, so the rings
+// follow the perspective of the surface). The disk is cut in a grid of about 'count' cells;
+// each cell is a ripple source that, every cycle, rings at a random spot of the cell with the
+// probability 'presence' (so presence * count ripples at once), sending two rings (the
+// second smaller, behind it) that widen and fade. Only the 5 x 5 neighbouring cells are
+// checked, so hundreds of ripples cost the same as a few. Sparse ripples (low presence)
+// spread wider (up to 2 cells), dense boiling ones stay small.
+// x = crests (light), y = troughs just inside them (dark).
+glsl fn vec2 kettle_ripples(vec2 e, float t, float count, float presence, float speed, float width, float px_radius, float tilt) {
+    vec2 acc = vec2(0.0);
+    if (presence <= 0.0 || length(e) > 1.05)
+        return acc;
+    float cell = sqrt(3.14159265 / max(count, 1.0));
+    vec2 g = e / cell;
+    vec2 id = floor(g);
+    float maxr = mix(1.9, 0.85, sqrt(clamp(presence, 0.0, 1.0)));
+    for (int j = -2; j <= 2; ++j) {
+        for (int i = -2; i <= 2; ++i) {
+            vec2 c = id + vec2(float(i), float(j));
+            // Per cell: period & phase
+            uint hc = uint(int(c.x) + 4096) * 73856093u ^ uint(int(c.y) + 4096) * 19349663u;
+            hc = (hc ^ (hc >> 16u)) * 0x7feb352du;
+            hc = (hc ^ (hc >> 15u)) * 0x846ca68bu;
+            hc ^= hc >> 16u;
+            float hp = float(hc & 0xffffu) / 65535.0;
+            float hq = float(hc >> 16u) / 65535.0;
+            float period = mix(0.8, 1.8, hp) / max(speed, 0.01);
+            float lt = t / period + hq;
+            float cyc = floor(lt);
+            float u = lt - cyc;
+
+            // Per cycle: does it ring, and where in the cell
+            uvec3 v = uvec3(hc, uint(cyc) * 1664525u + 1013904223u, 0x9E3779B9u);
+            v = v * 1664525u + 1013904223u;
+            v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+            v ^= v >> 16u;
+            v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+            vec3 rr = vec3(v) * (1.0 / 4294967295.0);
+            if (rr.x >= presence)
+                continue;
+            vec2 src = c + vec2(rr.y, rr.z);
+            if (length(src * cell) > 0.95)
+                continue;
+
+            vec2 dv = g - src;
+            float d = length(dv);
+            // Pixels per cell along the ring normal: keeps the rings about width pixels thick
+            // all around, though the surface is squashed by the perspective
+            vec2 nn = dv / max(d, 1e-4);
+            float px = cell * px_radius * length(vec2(nn.x, nn.y * tilt));
+            float wc = width / max(px, 1e-3);
+            if (d > maxr + wc * 6.0)
+                continue;
+            float fade = (1.0 - u) * (1.0 - u) * smoothstep(0.0, 0.08, u);
+            float rmax = maxr * mix(0.7, 1.0, fract(rr.y * 7.31));
+            for (int k = 0; k < 2; ++k) {
+                float r = rmax * u * (k == 0 ? 1.0 : 0.6);
+                float w = wc * (1.0 + 0.5 * u) * (k == 0 ? 1.0 : 0.8);
+                float f = fade * (k == 0 ? 1.0 : 0.6);
+                float crest = 1.0 - smoothstep(0.5 * w, w, abs(d - r));
+                float trough = 1.0 - smoothstep(0.5 * w, w, abs(d - (r - 1.8 * w)));
+                acc = max(acc, vec2(crest, trough * step(1.8 * w, r)) * f);
+            }
+        }
+    }
+    return acc;
+}
+
+// --- Layout -----------------------------------------------------------------------------
+
+let t = Geometry.time
+let bt = anim_fps > 0.0 ? floor(t * anim_fps) / max(anim_fps, 0.001) : t
+let uv = Geometry.uv
+let P = vec2(uv.x * art_size.x, (1.0 - uv.y) * art_size.y)
+
+let tilt = floor_radii.y / floor_radii.x
+let prof = vec4(belly.x, belly.y, wall_curve.x, wall_curve.y)
+let water_y = Math.lerp(floor_center.y, liquid_top, water_level)
+let Rw = kettle_radius(water_y, prof)
+
+let liq = Texture.sample(liquid, uv)
+
+// --- Heat -------------------------------------------------------------------------------
+
+// Everything rises (y down: the fields are sampled lower as time goes) and is redrawn at
+// anim_fps like the rest of the painting.
+let ht = Math.saturate(heat)
+let hk = 1.0 / heat_scale
+let rise = heat_clock >= 0.0 ? heat_clock : bt * heat_rise * (0.03 + 0.09 * ht)
+
+// Shimmer: the painted water is refracted by rising heat waves, in thin vertical streaks
+let shim_n = Noise.simplex(vec3(P.x * 0.035 * hk, P.y * 0.008 * hk + rise * 5.0, bt * 0.35), range: signed)
+let shim = vec2(shim_n, shim_n * 0.35) * heat_shimmer * ht
+// Flow: the painted strokes of the liquid drift slowly in a large, swirling noise, which
+// rises with the convection and gets stronger with the heat
+let flow_t = flow_clock >= 0.0 ? flow_clock : bt * flow_speed * (0.06 + 0.12 * ht)
+let fq = vec3(P.x * 0.005, P.y * 0.005 + rise * 1.5, flow_t)
+let flow = vec2(Noise.simplex(fq, range: signed), Noise.simplex(fq + vec3(17.3, 5.1, 0.0), range: signed)) * Math.lerp(liquid_flow, liquid_flow_hot, ht)
+let warp_px = shim + flow
+let liq_h = Texture.sample(liquid, uv + vec2(warp_px.x / art_size.x, -warp_px.y / art_size.y))
+let liq_rgb = Math.lerp(liq.rgb, liq_h.rgb, liq_h.a)
+
+// Convection plumes born at the bottom: a swaying fbm field cut in two flat paint layers,
+// with brushy vertical edges. More of them, and more opaque, with the heat.
+let q = vec2(P.x * 0.007 * hk, P.y * 0.0022 * hk + rise * 0.7)
+let sway = Noise.simplex(vec2(q.y * 3.0, bt * 0.1), range: signed) * 0.25
+let plume_n = Noise.simplex(vec3(q.x * 3.0 + sway, q.y * 3.0, bt * 0.04), fractal: fbm, octaves: 2)
+let streak = Noise.simplex(vec2(P.x * 0.09 * hk, P.y * 0.012 * hk + rise * 4.0)) - 0.5
+let pn = plume_n + streak * 0.07
+let th0 = Math.lerp(0.74, 0.58, ht)
+let layer1 = Math.smoothstep(th0, th0 + 0.02, pn)
+let layer2 = Math.smoothstep(th0 + 0.1, th0 + 0.12, pn)
+let from_bottom = Math.lerp(0.35, 1.0, Math.smoothstep(water_y, floor_center.y, P.y))
+let plume_a = heat_plumes * Math.smoothstep(0.0, 0.4, ht) * from_bottom
+
+// --- Water line -------------------------------------------------------------------------
+
+// e: position on the water surface ellipse (unit circle), y towards the viewer
+// The line swells with the heat, and gets choppy (a faster, finer wave on top)
+let chop = Noise.simplex(vec2(P.x * 0.045, bt * 1.6), range: signed) * ripple_chop * Math.smoothstep(0.2, 1.0, ht)
+let wave_t = wave_clock >= 0.0 ? wave_clock : bt * (0.25 + 0.6 * ht)
+let wave = Noise.simplex(vec2(P.x * 0.012, wave_t), range: signed) * ripple * (1.0 + 2.0 * ht) + chop
+let e = vec2((P.x - wall_x) / Rw, (P.y - water_y + wave) / (Rw * tilt))
+let er = length(e)
+let ex = Math.clamp(e.x, -1.0, 1.0)
+let back_arc = water_y - wave - Rw * tilt * sqrt(1.0 - ex * ex)
+let below = Math.smoothstep(back_arc - 1.0, back_arc + 1.0, P.y)
+let water = below * liq.a
+let surface = Math.smoothstep(1.0, 0.98, er) * water
+
+// Copy of the bottom of the kettle on the water surface: the same painted ellipse mapped on
+// the surface ellipse, translated down the fuller the kettle is (in surface half-heights),
+// and clipped by the surface: it slides out through the front arc as the kettle fills.
+let shift = waterline_shift * water_level
+let D = floor_center + (e - vec2(0.0, shift)) * floor_radii
+let dec = Texture.sample(liquid, vec2(D.x / art_size.x, 1.0 - D.y / art_size.y))
+let dec_light = Math.smoothstep(0.3, 0.42, Color.luminance(dec.rgb)) * dec.a
+let front = Math.smoothstep(-0.3, 0.4, e.y)
+let wl_decal = dec_light * Math.smoothstep(1.0, 0.97, er) * waterline_decal
+
+// Meniscus: thin pale line along the ellipse, brighter on the front arc
+let meniscus = (1.0 - Math.smoothstep(0.0, max(meniscus_width, 0.001), abs(er - 1.0) * Rw * tilt)) * Math.step(0.001, meniscus_width) * (0.45 + 0.55 * front) * liq.a
+
+// Heat ripples on the surface: more sources & faster as it heats, broken like brush strokes
+let rip_heat = Math.smoothstep(0.05, 0.9, ht)
+let e_calm = vec2(e.x, e.y - chop / (Rw * tilt))
+// presence: ripples at once grow with the heat, up to ripple_count at a rolling boil
+let rip_presence = rip_heat
+let rip_t = ripple_clock >= 0.0 ? ripple_clock : bt * ripple_speed * (0.6 + 0.8 * ht)
+let rip = kettle_ripples(e_calm, rip_t, ripple_count, rip_presence, 1.0, ripple_width, Rw, tilt)
+let rip_breaks = Math.lerp(1.0, Math.smoothstep(0.2, 0.35, Noise.simplex(vec3(e * 8.0, bt * 0.3))), 0.6)
+let rip_a = ripple_strength * Math.smoothstep(0.0, 0.1, ht) * rip_breaks * surface
+
+// --- Bubbles ----------------------------------------------------------------------------
+
+let bub_t = bubble_clock >= 0.0 ? bubble_clock : bt * rise_speed
+let b = kettle_bubbles(P, bub_t, bubble_count, bubble_size, 1.0, wait, rise_ease, bubble_irregularity, stop_depth, bottom_mirror, mirror_height, mirror_fade, linger, drift, bottom_stretch, water_y, floor_center.y, wall_x, prof, tilt)
+
+// --- Composite --------------------------------------------------------------------------
+
+// Plumes only lighten (they never darken the light bottom), and mostly spare the surface
+let plume_w = plume_a * water * (1.0 - 0.7 * surface)
+let c0a = max(liq_rgb, Color.mix(liq_rgb, heat_color, layer1 * plume_w))
+let c0b = max(c0a, Color.mix(c0a, heat_light, layer2 * plume_w))
+let c0 = Color.mix(c0b, surface_color, surface * surface_tint)
+let c1 = Color.mix(c0, bubble_dark, b.w * back_dim * water)
+let c2 = Color.mix(c1, bubble_light, b.z * back_dim * water)
+let c3 = Color.mix(c2, Color.mix(dec.rgb, highlight, 0.35), wl_decal * water)
+// Troughs darken what is under them (also the light copy of the bottom), crests light it up
+let c3d = Color.mix(c3, c3 * ripple_dark * 2.2, Math.saturate(rip.y * rip_a * 1.2))
+let c3r = Color.mix(c3d, highlight, Math.saturate(rip.x * rip_a * 1.2))
+let c4 = Color.mix(c3r, highlight, meniscus)
+let c5 = Color.mix(c4, bubble_dark, b.y * water)
+let c6 = Color.mix(c5, bubble_light, b.x * water)
+
+// Empty glass above the water
+let glass_a = liq.a * (1.0 - below) * glass_opacity
+let wet = Math.saturate(water + meniscus)
+let c7 = Color.mix(glass_color, c6, wet)
+
+let ink = Texture.sample(outline, uv)
+let ink_a = ink.a * outline_opacity
+output.color = Color.mix(c7, ink.rgb, ink_a)
+output.alpha = Math.saturate(max(max(wet, glass_a), ink_a))

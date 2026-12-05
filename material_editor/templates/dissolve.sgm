@@ -1,0 +1,12 @@
+material dissolve
+
+// Burn dissolve, built on the 'burn' template of the bundled dissolve module.
+// Change the texture, then tune the burn.* parameters.
+
+settings { blend: alpha_clip, lighting: unlit, cull: none, preview: card }
+
+import "dissolve"
+
+texture albedo = "card.png"
+
+use dissolve.burn(albedo: albedo) as burn

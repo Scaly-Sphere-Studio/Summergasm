@@ -1,0 +1,262 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "SGM",
+  "scopeName": "source.sgm",
+  "fileTypes": ["sgm"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#header" },
+    { "include": "#glsl-fn" },
+    { "include": "#fn" },
+    { "include": "#template" },
+    { "include": "#use" },
+    { "include": "#import" },
+    { "include": "#settings" },
+    { "include": "#declarations" },
+    { "include": "#expressions" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.sgm", "match": "//.*$" },
+        { "name": "comment.block.sgm", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "header": {
+      "match": "^\\s*\\b(material|module)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "keyword.other.declaration.sgm" },
+        "2": { "name": "entity.name.namespace.sgm" }
+      }
+    },
+    "import": {
+      "match": "\\b(import)\\s+(\"[^\"]*\")(?:\\s+(as)\\s+([A-Za-z_][A-Za-z0-9_]*))?(?:\\s+(use)\\s+(\\*))?",
+      "captures": {
+        "1": { "name": "keyword.control.import.sgm" },
+        "2": { "name": "string.quoted.double.sgm" },
+        "3": { "name": "keyword.control.import.sgm" },
+        "4": { "name": "entity.name.namespace.sgm" },
+        "5": { "name": "keyword.control.import.sgm" },
+        "6": { "name": "keyword.operator.wildcard.sgm" }
+      }
+    },
+    "use": {
+      "begin": "\\b(use)\\s+(?:([A-Za-z_][A-Za-z0-9_]*)\\s*(\\.)\\s*)?([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.use.sgm" },
+        "2": { "name": "entity.name.namespace.sgm" },
+        "3": { "name": "punctuation.accessor.sgm" },
+        "4": { "name": "entity.name.type.template.sgm" }
+      },
+      "end": "(?<=\\))(?:\\s*(as)\\s+([A-Za-z_][A-Za-z0-9_]*))?",
+      "endCaptures": {
+        "1": { "name": "keyword.control.use.sgm" },
+        "2": { "name": "variable.other.alias.sgm" }
+      },
+      "patterns": [{ "include": "#paren" }]
+    },
+    "settings": {
+      "begin": "\\b(settings)\\s*(\\{)",
+      "beginCaptures": {
+        "1": { "name": "keyword.other.settings.sgm" },
+        "2": { "name": "punctuation.section.block.begin.sgm" }
+      },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.section.block.end.sgm" } },
+      "patterns": [
+        { "include": "#comments" },
+        {
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(:)\\s*([A-Za-z_][A-Za-z0-9_.]*)?",
+          "captures": {
+            "1": { "name": "variable.other.property.sgm" },
+            "2": { "name": "punctuation.separator.key-value.sgm" },
+            "3": { "name": "support.constant.setting.sgm" }
+          }
+        },
+        { "include": "#strings" },
+        { "include": "#numbers" }
+      ]
+    },
+    "glsl-fn": {
+      "begin": "\\b(glsl)\\s+(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "beginCaptures": {
+        "1": { "name": "keyword.other.glsl.sgm" },
+        "2": { "name": "storage.type.function.sgm" },
+        "3": { "name": "storage.type.sgm" },
+        "4": { "name": "entity.name.function.sgm" }
+      },
+      "end": "(?<=\\})",
+      "patterns": [
+        { "include": "#paren" },
+        {
+          "begin": "\\{",
+          "beginCaptures": { "0": { "name": "punctuation.section.block.begin.sgm" } },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.block.end.sgm" } },
+          "contentName": "meta.embedded.block.glsl",
+          "patterns": [{ "include": "source.glsl" }, { "include": "#glsl-body" }]
+        }
+      ]
+    },
+    "glsl-body": {
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#glsl-braces" },
+        { "name": "keyword.control.glsl.sgm", "match": "\\b(return|if|else|for|while|do|break|continue|discard|const|in|out|inout)\\b" },
+        { "include": "#types" },
+        { "include": "#numbers" },
+        { "include": "#builtins" },
+        { "include": "#call" },
+        { "include": "#swizzle" }
+      ]
+    },
+    "glsl-braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [{ "include": "#glsl-body" }]
+    },
+    "fn": {
+      "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "storage.type.function.sgm" },
+        "2": { "name": "entity.name.function.sgm" }
+      }
+    },
+    "template": {
+      "match": "\\b(template)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "storage.type.template.sgm" },
+        "2": { "name": "entity.name.type.template.sgm" }
+      }
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(param)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.modifier.param.sgm" },
+            "2": { "name": "storage.type.sgm" },
+            "3": { "name": "variable.parameter.uniform.sgm" }
+          }
+        },
+        {
+          "match": "^\\s*(texture)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.texture.sgm" },
+            "2": { "name": "variable.parameter.uniform.sgm" }
+          }
+        },
+        {
+          "match": "\\b(?:(export)\\s+)?(let)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.modifier.export.sgm" },
+            "2": { "name": "storage.type.let.sgm" },
+            "3": { "name": "variable.other.local.sgm" }
+          }
+        },
+        {
+          "match": "\\b(const)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.modifier.const.sgm" },
+            "2": { "name": "variable.other.constant.sgm" }
+          }
+        },
+        {
+          "match": "\\b(range)\\s*(?=\\()",
+          "captures": { "1": { "name": "keyword.other.range.sgm" } }
+        },
+        {
+          "match": "\\b(output)\\s*(\\.)\\s*(color|alpha|emission|normal|roughness|metallic)\\b",
+          "captures": {
+            "1": { "name": "variable.language.output.sgm" },
+            "2": { "name": "punctuation.accessor.sgm" },
+            "3": { "name": "support.variable.output.sgm" }
+          }
+        },
+        { "name": "keyword.control.return.sgm", "match": "\\breturn\\b" }
+      ]
+    },
+    "expressions": {
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#strings" },
+        { "include": "#colors" },
+        { "include": "#numbers" },
+        { "include": "#named-arg" },
+        { "include": "#node" },
+        { "include": "#types" },
+        { "name": "constant.language.boolean.sgm", "match": "\\b(true|false)\\b" },
+        { "include": "#builtins" },
+        { "include": "#call" },
+        { "include": "#swizzle" },
+        { "name": "keyword.operator.arrow.sgm", "match": "->" },
+        { "name": "keyword.operator.comparison.sgm", "match": "==|!=|<=|>=|<|>" },
+        { "name": "keyword.operator.logical.sgm", "match": "&&|\\|\\||!" },
+        { "name": "keyword.operator.ternary.sgm", "match": "\\?|:" },
+        { "name": "keyword.operator.assignment.sgm", "match": "=" },
+        { "name": "keyword.operator.arithmetic.sgm", "match": "[-+*/%]" },
+        { "include": "#paren" }
+      ]
+    },
+    "paren": {
+      "begin": "\\(",
+      "end": "\\)",
+      "beginCaptures": { "0": { "name": "punctuation.section.parens.begin.sgm" } },
+      "endCaptures": { "0": { "name": "punctuation.section.parens.end.sgm" } },
+      "patterns": [{ "include": "#expressions" }]
+    },
+    "strings": {
+      "name": "string.quoted.double.sgm",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [{ "name": "constant.character.escape.sgm", "match": "\\\\." }]
+    },
+    "colors": {
+      "name": "constant.other.color.rgb-value.hex.sgm",
+      "match": "#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\\b"
+    },
+    "numbers": {
+      "name": "constant.numeric.sgm",
+      "match": "(?<![A-Za-z_])(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?\\b"
+    },
+    "types": {
+      "name": "storage.type.sgm",
+      "match": "\\b(float|int|bool|vec2|vec3|vec4|color|rgba|texture|void|mat2|mat3|mat4|sampler2DArray)\\b"
+    },
+    "named-arg": {
+      "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(:)\\s*(?:([a-z_][a-z0-9_]*)\\b(?!\\s*[.(]))?",
+      "captures": {
+        "1": { "name": "variable.parameter.named.sgm" },
+        "2": { "name": "punctuation.separator.key-value.sgm" },
+        "3": { "name": "support.constant.option.sgm" }
+      }
+    },
+    "node": {
+      "match": "\\b(Geometry|Texture|Noise|Color|Math|Vector|UV|Shapes|Utility)\\s*(\\.)\\s*([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "support.class.node-category.sgm" },
+        "2": { "name": "punctuation.accessor.sgm" },
+        "3": { "name": "support.function.node.sgm" }
+      }
+    },
+    "builtins": {
+      "name": "support.function.builtin.sgm",
+      "match": "\\b(abs|floor|ceil|fract|sin|cos|tan|asin|acos|atan|exp|log|sqrt|sign|round|trunc|min|max|pow|mod|clamp|saturate|mix|lerp|step|smoothstep|length|distance|dot|cross|normalize|reflect)\\b(?=\\s*\\()"
+    },
+    "call": {
+      "match": "\\b(?:([A-Za-z_][A-Za-z0-9_]*)\\s*(\\.)\\s*)?([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+      "captures": {
+        "1": { "name": "entity.name.namespace.sgm" },
+        "2": { "name": "punctuation.accessor.sgm" },
+        "3": { "name": "entity.name.function.call.sgm" }
+      }
+    },
+    "swizzle": {
+      "match": "(\\.)\\s*([A-Za-z_][A-Za-z0-9_]*)\\b",
+      "captures": {
+        "1": { "name": "punctuation.accessor.sgm" },
+        "2": { "name": "variable.other.member.sgm" }
+      }
+    }
+  }
+}

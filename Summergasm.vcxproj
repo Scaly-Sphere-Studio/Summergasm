@@ -48,6 +48,8 @@
     <ClCompile Include="src\FoldingMap.cpp" />
     <ClCompile Include="src\CameraLens.cpp" />
     <ClCompile Include="src\Painter.cpp" />
+    <ClCompile Include="src\MaterialTexture.cpp" />
+    <ClCompile Include="src\MaterialEditorHost.cpp" />
     <ClCompile Include="src\MapContent.cpp" />
     <ClCompile Include="src\MapOverlay.cpp" />
     <ClCompile Include="src\renpy\RenpyParser.cpp" />
@@ -72,7 +74,9 @@
     <ClInclude Include="inc\FoldingMap.hpp" />
     <ClInclude Include="inc\CameraLens.hpp" />
     <ClInclude Include="inc\Painter.hpp" />
+    <ClInclude Include="inc\MaterialTexture.hpp" />
     <ClInclude Include="inc\GLStateGuard.hpp" />
+    <ClInclude Include="inc\MaterialEditorHost.hpp" />
     <ClInclude Include="inc\MapContent.hpp" />
     <ClInclude Include="inc\MapOverlay.hpp" />
     <ClInclude Include="src\renpy\RenpyParser.h" />
@@ -111,6 +115,11 @@
     <Image Include="resources\assets\train\train_result_5.png" />
     <Image Include="resources\assets\train\train_result_6.png" />
     <Image Include="resources\assets\train\train_result_7.png" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="material_editor\MaterialEditorLib.vcxproj">
+      <Project>{83e248b1-83b6-4193-b6f1-bf5fd8a618b0}</Project>
+    </ProjectReference>
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>16.0</VCProjectVersion>
@@ -190,7 +199,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;SSS_LUA;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>.\inc;$(VcpkgRoot)\installed\$(VcpkgTriplet)\include\SSS;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>.\inc;.\material_editor\inc;$(VcpkgRoot)\installed\$(VcpkgTriplet)\include\SSS;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
       <ForcedIncludeFiles>pch.h</ForcedIncludeFiles>
@@ -219,7 +228,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;SSS_LUA;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>.\inc;$(VcpkgRoot)\installed\$(VcpkgTriplet)\include\SSS;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>.\inc;.\material_editor\inc;$(VcpkgRoot)\installed\$(VcpkgTriplet)\include\SSS;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
       <ForcedIncludeFiles>pch.h</ForcedIncludeFiles>
@@ -249,7 +258,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_DEBUG;_CONSOLE;SSS_LUA;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>.\inc;$(VcpkgRoot)\installed\$(VcpkgTriplet)\include\SSS;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>.\inc;.\material_editor\inc;$(VcpkgRoot)\installed\$(VcpkgTriplet)\include\SSS;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
       <ForcedIncludeFiles>pch.h</ForcedIncludeFiles>
@@ -278,7 +287,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>NDEBUG;_CONSOLE;SSS_LUA;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>.\inc;$(VcpkgRoot)\installed\$(VcpkgTriplet)\include\SSS;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>.\inc;.\material_editor\inc;$(VcpkgRoot)\installed\$(VcpkgTriplet)\include\SSS;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
       <ForcedIncludeFiles>pch.h</ForcedIncludeFiles>

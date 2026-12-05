@@ -1,0 +1,33 @@
+module color_fx
+
+// Palettes & color helpers.  import "color_fx" use *   (then: heat(t), fire_orange, ...)
+
+const fire_dark = #2a0500
+const fire_red = #b81d00
+const fire_orange = #ff6a00
+const fire_yellow = #ffd23f
+const fire_white = #fff8e0
+const ember = #ff4500
+const ice_blue = #8fe3ff
+const toxic_green = #7dff4a
+
+// Heat (0: cold, 1: white hot) to a fire color
+fn heat(float t) -> color {
+    return Color.ramp(t, [0.0: #000000, 0.2: fire_dark, 0.4: fire_red, 0.6: fire_orange, 0.8: fire_yellow, 1.0: fire_white])
+}
+
+// Physically inspired variant: black body color, fading to black when cold
+fn blackbody_heat(float t, float min_kelvin = 800, float max_kelvin = 3500) -> color {
+    let k = Math.saturate(t)
+    return Color.blackbody(Math.lerp(min_kelvin, max_kelvin, k)) * Math.saturate(k * 1.5)
+}
+
+// Quantized light for toon shading
+fn toon(float light, float steps = 3) -> float {
+    return floor(light * steps + 0.5) / steps
+}
+
+// Raw GLSL works too, for anything the nodes don't cover
+glsl fn float luma601(vec3 c) {
+    return dot(c, vec3(0.299, 0.587, 0.114));
+}

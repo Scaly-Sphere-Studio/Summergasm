@@ -1,0 +1,19 @@
+material card_burn
+
+// Burning card as a progress slider: drag "burn.progress" from 0 to 1 and the fire
+// sweeps across the card along a gradient until it is completely burnt.
+//   burn.angle       direction the fire travels (90: bottom to top, 0: left to right)
+//   burn.raggedness  0: straight front, 1: pure noise holes
+// The effect is the 'burn_sweep' template of modules/dissolve.sgm, shared with other materials.
+// In the game, drive the uniform u_burn_progress from 0 to 1.
+
+settings { blend: alpha_clip, lighting: unlit, cull: none, preview: card }
+
+import "dissolve"
+
+texture card = "tarot.png"   // material_editor/assets/card.png (a placeholder is shown until it exists)
+
+use dissolve.burn_sweep(albedo: card) as burn
+
+// Overrides after the template: soot darkens the paper just behind the glowing edge
+output.color = output.color * (1.0 - burn.edge * 0.3)
