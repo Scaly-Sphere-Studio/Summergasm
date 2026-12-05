@@ -292,18 +292,32 @@ namespace Petanque {
         float const speed0 = glm::length(vxy);
         glm::vec2 const side = speed0 > 1e-4f ? perp(vxy) / speed0 : glm::vec2(0.f);
         accel += side * (0.5f * b.mods.spin + steer * params.steer_accel_roll * s0.props.grip);
+        // Magnet: pulls toward the cochonnet within its radius, up to a creep
+        // speed (no runaway chase), until they almost touch
+        float speed_cap = speed0;
         if (b.mods.magnet > 0.f) {
             if (Ball const* c = _cochonnet(); c && c->id != b.id) {
                 glm::vec2 const d = glm::vec2(c->p) - glm::vec2(b.p);
                 float const dist = glm::length(d);
-                if (dist > 1e-3f && dist < b.mods.magnet_radius)
-                    accel += d / dist * b.mods.magnet * (1.f - dist / b.mods.magnet_radius);
+                float const gap = dist - b.r - c->r;
+                if (gap > 0.01f && dist < b.mods.magnet_radius) {
+                    float const pull = 1.f - dist / b.mods.magnet_radius;
+                    accel += d / dist * b.mods.magnet * pull;
+                    speed_cap = std::max(speed0, 0.3f * std::min(pull * 3.f, 1.f));
+                }
             }
         }
         vxy += accel * h;
-        // Friction & drag slow it down, never backward
-        float const speed = glm::length(vxy);
-        float new_speed = std::max(speed - (mu * g + drag * speed) * h, 0.f);
+        // Friction & drag slow it down, never backward. The magnet bends the
+        // path but never speeds the ball up (no runaway chase).
+        float speed = glm::length(vxy);
+        if (b.mods.magnet > 0.f && speed > speed_cap && speed > 1e-6f) {
+            vxy *= speed_cap / speed;
+            speed = speed_cap;
+        }
+        // (the magnet's pull counters friction while it creeps)
+        float const friction = speed_cap > speed0 ? 0.f : mu * g + drag * speed;
+        float new_speed = std::max(speed - friction * h, 0.f);
         if (speed > 1e-6f)
             vxy *= new_speed / speed;
         // Random kicks (gravel)

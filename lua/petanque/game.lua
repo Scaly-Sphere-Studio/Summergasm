@@ -272,6 +272,7 @@ function ptq_game_update (dt, thrown, ww, wh)
                 (ptq_powerup_prompt and ptq_powerup_prompt(G) or ""))
             if (thrown == G.ball)
             then
+                if (ptq_powerup_on_throw ~= nil) then ptq_powerup_on_throw(G, G.ball) end
                 local p = G.teams[team].players[G.thrower.player]
                 p.boules_left = p.boules_left - 1
                 G.last_team = team
@@ -284,8 +285,15 @@ function ptq_game_update (dt, thrown, ww, wh)
             G.ai_t = G.ai_t - dt
             if (G.ai_t <= 0)
             then
-                local mods = ptq_ai_powerup and ptq_ai_powerup(G, team) or nil
-                local d = ptq_ai_decide(G, team, ptq_rng, mods)
+                local d = ptq_ai_decide(G, team, ptq_rng, nil)
+                -- Power-up: the same plan, solved with its modifiers
+                local mods, key = nil, nil
+                if (ptq_ai_powerup ~= nil and d.player ~= nil) then mods, key = ptq_ai_powerup(G, team, d.plan, d.player) end
+                if (mods ~= nil)
+                then
+                    d = ptq_ai_decide(G, team, ptq_rng, mods, d.plan, d.target, d.player)
+                    G.ball.power = key
+                end
                 G.thrower.player = d.player or 1
                 G.ball.owner = G.thrower.player
                 local p = G.teams[team].players[G.thrower.player]
@@ -294,6 +302,7 @@ function ptq_game_update (dt, thrown, ww, wh)
                 G.throws = G.throws + 1
                 log("AI %s: %s, loft %s, angle %.1f, speed %.2f", p.name, d.plan, C.lofts[d.loft].name, d.angle, d.speed)
                 ptq_throw_execute(G.ball, d.angle, d.speed, d.loft, 0, false)
+                if (mods ~= nil) then sim:setMods(G.ball.id, mods) end
                 enter("in_play")
             end
         end

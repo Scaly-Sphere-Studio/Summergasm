@@ -282,6 +282,7 @@ then
     ptq_require("ai")
     ptq_require("hud")
     ptq_require("intro")
+    ptq_require("powerups")
     ptq_require("game")
 
     cochonnet = ptq_new_ball("cochonnet")
@@ -328,7 +329,11 @@ then
     then
         ptq_throw_ready(b)
     end
-    if (G ~= nil) then ptq_game_input(ww, wh) end
+    if (G ~= nil)
+    then
+        ptq_game_input(ww, wh)
+        ptq_powerup_input(G)
+    end
     local thrown = ptq_throw_update(sdt)
     ptq_side_layout(ww, wh)
     if (G ~= nil) then ptq_game_update(sdt, thrown, ww, wh) end

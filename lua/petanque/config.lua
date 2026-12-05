@@ -166,8 +166,26 @@ petanque_config = {
         chanceux = { label = "Chanceux", desc = "Gagne toujours le tirage au sort" },
         poissard = { label = "Poissard", desc = "Perd toujours le tirage au sort" },
     },
-    -- Power-ups (one per player's set of boules), see M6
-    powerups = {},
+    -- Power-ups: one per player's set of boules each mène, used once (E).
+    -- mods: PetanqueSim:setMods fields for the throw (materials by name);
+    -- persist: mods kept on the boule after it stopped
+    powerups = {
+        heavy    = { label = "Plomb", desc = "Lourde : rebondit peu, creuse, tient sa place",
+                     mods = { mass = 1.8, restitution = 0.4, absorb = 1.4, crater = 2.0 }, persist = { "mass" } },
+        sticky   = { label = "Collante", desc = "S'arrête net où elle tombe",
+                     mods = { roll_friction = 2.2, absorb = 1.5, stick_on_land = true } },
+        bouncy   = { label = "Rebond", desc = "Rebondit bien plus",
+                     mods = { restitution = 2.5, absorb = 0.5 } },
+        curve    = { label = "Effet", desc = "Trajectoire courbe (Q / D : côté)",
+                     mods = { spin = 1.5 } },
+        smooth   = { label = "Lisse", desc = "Roule comme sur de la terre, sans dévier",
+                     mods = { ignore_material = true, ignore_as = 2, deflection = 0 } },
+        magnet   = { label = "Aimant", desc = "Attirée par le cochonnet de près",
+                     mods = { magnet = 2.0, magnet_radius = 1.0 } },
+        gardener = { label = "Jardinier", desc = "Fait pousser de l'herbe où elle tombe",
+                     mods = { paint_material = "GRASS", paint_radius = 0.6 } },
+    },
+    powerup_pool = { "heavy", "sticky", "bouncy", "curve", "smooth", "magnet", "gardener" },
 
     -- AI
     ai = {

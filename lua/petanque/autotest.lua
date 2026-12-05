@@ -515,6 +515,65 @@ function tests.m5b ()
     log("done")
 end
 
+-- M6: the same throw with each power-up gives a different result
+function tests.m6 ()
+    local C = petanque_config
+    ptq.autopilot = true
+    wait(0.3)
+    G.state = "test"
+    if (ptq_intro_stop ~= nil) then ptq_intro_stop() end
+    local loft, angle = 2, 2
+    local function throw (key, side)
+        terrain:fill(TerrainMap.GRAVEL)
+        sim:place(cochonnet.id, 4.55, 0.42)
+        sim:seed(11)
+        local b = ptq_new_ball("boule", 1, 1)
+        local speed = ptq_throw_speed(0.62, loft)
+        ptq_throw_execute(b, angle, speed, loft, 0, false)
+        local mods = key and ptq_powerup_mods(key, side) or nil
+        if (mods ~= nil) then sim:setMods(b.id, mods) end
+        wait_settled()
+        local land
+        for _, e in ipairs(ptq.events) do
+            if (e.type == "land" and e.id == b.id) then land = e end
+        end
+        local x, y = ball_pos(b)
+        local grass = land ~= nil and terrain:dominant(land.x, land.y) == TerrainMap.GRASS
+        if (key == "gardener") then shot("m6_gardener") end
+        ptq_remove_ball(b)
+        return x, y, grass
+    end
+    local bx, by = throw(nil)
+    log("baseline stop (%.3f, %.3f)", bx, by)
+    for _, key in ipairs(C.powerup_pool) do
+        local x, y, grass = throw(key, 1)
+        local d = math.sqrt((x - bx) ^ 2 + (y - by) ^ 2)
+        log("%-8s stop (%.3f, %.3f), %.3f m from the baseline%s", key, x, y, d, grass and ", grass at its landing" or "")
+        if (key == "gardener")
+        then
+            check(grass, "gardener paints grass where it lands")
+        elseif (key == "magnet")
+        then
+            local cx, cy = ball_pos(cochonnet)
+            check(math.sqrt((x - cx) ^ 2 + (y - cy) ^ 2) < math.sqrt((bx - cx) ^ 2 + (by - cy) ^ 2) - 0.03, "magnet pulls the boule toward the cochonnet")
+        else
+            check(d > 0.05, key .. " changes the result")
+        end
+        if (key == "curve")
+        then
+            local x2, y2 = throw(key, -1)
+            check((y - by) * (y2 - by) < 0, "curve: Q / D bend to opposite sides")
+        end
+    end
+    -- AI: picks its power-ups by situation
+    G.teams[2].players[3].power, G.teams[2].players[3].power_used = "heavy", false
+    local mods = ptq_ai_powerup(G, 2, "shoot", 3)
+    check(mods ~= nil and mods.mass == 1.8 and G.teams[2].players[3].power_used, "AI uses Plomb to shoot")
+    G.teams[2].players[1].power, G.teams[2].players[1].power_used = "heavy", false
+    check(ptq_ai_powerup(G, 2, "point", 1) == nil, "AI keeps Plomb when pointing")
+    log("done")
+end
+
 co = coroutine.create(tests[test] or function () log("unknown test %s", tostring(test)) end)
 
 function petanque_autotest_step (dt)

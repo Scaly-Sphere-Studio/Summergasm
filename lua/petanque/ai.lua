@@ -57,10 +57,11 @@ local function solve (x, y, loft, mode, mods)
     return angle, speed, out
 end
 
--- The whole decision: { plan, player, angle, speed, loft }
-function ptq_ai_decide (G, team, rng, mods)
-    local plan, target = ptq_ai_plan(G, team, rng)
-    local player = ptq_ai_choose_player(G, team, plan)
+-- The whole decision: { plan, player, angle, speed, loft }. plan / player
+-- given: kept (re-solving with power-up mods)
+function ptq_ai_decide (G, team, rng, mods, plan, target, player)
+    if (plan == nil) then plan, target = ptq_ai_plan(G, team, rng) end
+    player = player or ptq_ai_choose_player(G, team, plan)
     local cx, cy = sim:getBall(cochonnet.id)
     local angle, speed, loft, out
     if (plan == "shoot")
@@ -90,7 +91,7 @@ function ptq_ai_decide (G, team, rng, mods)
     local s = skill()
     angle = angle + gaussian(rng) * s.angle_sigma
     speed = speed * (1 + gaussian(rng) * s.speed_sigma)
-    return { plan = plan, player = player, angle = angle, speed = speed, loft = loft }
+    return { plan = plan, target = target, player = player, angle = angle, speed = speed, loft = loft }
 end
 
 -- Cochonnet throw: a random distance in the valid range
