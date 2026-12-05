@@ -1,0 +1,513 @@
+{
+  "Summergasm.sln": {
+    "mtime": 1794683997.8162713,
+    "seen": 1796502793.4850066,
+    "ast_hash": "b26c1abe110c70bbce457ab9f051faf8",
+    "semantic_hash": "b26c1abe110c70bbce457ab9f051faf8"
+  },
+  "inc/CameraLens.hpp": {
+    "mtime": 1796502640.1311054,
+    "seen": 1796502793.4851172,
+    "ast_hash": "d028a444e809653c4c2b37291af85197",
+    "semantic_hash": "d028a444e809653c4c2b37291af85197"
+  },
+  "inc/Dialog.hpp": {
+    "mtime": 1793482750.9361715,
+    "seen": 1796502793.485187,
+    "ast_hash": "25862b874803e4cab1e58c9e99773cbb",
+    "semantic_hash": "25862b874803e4cab1e58c9e99773cbb"
+  },
+  "inc/FoldingMap.hpp": {
+    "mtime": 1794434462.9017735,
+    "seen": 1796502793.4852417,
+    "ast_hash": "c56f08c74e0693b6500ea4d4e7877af7",
+    "semantic_hash": "c56f08c74e0693b6500ea4d4e7877af7"
+  },
+  "inc/GLStateGuard.hpp": {
+    "mtime": 1794836835.9685273,
+    "seen": 1796502793.4852936,
+    "ast_hash": "da9f5feeab822e71e0cf18a314ae267e",
+    "semantic_hash": "da9f5feeab822e71e0cf18a314ae267e"
+  },
+  "inc/GameState.hpp": {
+    "mtime": 1793482750.9361715,
+    "seen": 1796502793.4853544,
+    "ast_hash": "0fa6af927b3f36afe1aad3f5bd812c5a",
+    "semantic_hash": "0fa6af927b3f36afe1aad3f5bd812c5a"
+  },
+  "inc/MapContent.hpp": {
+    "mtime": 1794429871.818264,
+    "seen": 1796502793.4854162,
+    "ast_hash": "be6731008b9735dade4e9fa72eb61e71",
+    "semantic_hash": "be6731008b9735dade4e9fa72eb61e71"
+  },
+  "inc/MapOverlay.hpp": {
+    "mtime": 1794429698.4658566,
+    "seen": 1796502793.4854667,
+    "ast_hash": "b0799ff630c5f4156af6bbdc2512a573",
+    "semantic_hash": "b0799ff630c5f4156af6bbdc2512a573"
+  },
+  "inc/MaterialEditorHost.hpp": {
+    "mtime": 1794683929.600498,
+    "seen": 1796502793.4855187,
+    "ast_hash": "95b0916f9d34aedfe82194c7016917de",
+    "semantic_hash": "95b0916f9d34aedfe82194c7016917de"
+  },
+  "inc/MaterialTexture.hpp": {
+    "mtime": 1794836866.751971,
+    "seen": 1796502793.4855697,
+    "ast_hash": "e9acd2c2b590a132b04d3bf36fb9d972",
+    "semantic_hash": "e9acd2c2b590a132b04d3bf36fb9d972"
+  },
+  "inc/Painter.hpp": {
+    "mtime": 1794579253.6925068,
+    "seen": 1796502793.4856362,
+    "ast_hash": "264077e497641ecdfd0dd315e79be60f",
+    "semantic_hash": "264077e497641ecdfd0dd315e79be60f"
+  },
+  "inc/SceneRenderer.hpp": {
+    "mtime": 1796502704.1345713,
+    "seen": 1796502793.4856863,
+    "ast_hash": "b1c2ece847f6982a723622fd4b0258bc",
+    "semantic_hash": "b1c2ece847f6982a723622fd4b0258bc"
+  },
+  "inc/Settings.hpp": {
+    "mtime": 1793482750.9361715,
+    "seen": 1796502793.4857361,
+    "ast_hash": "64c34c7113c40d8d9e219845ff17d40c",
+    "semantic_hash": "64c34c7113c40d8d9e219845ff17d40c"
+  },
+  "inc/SignalManager.hpp": {
+    "mtime": 1793482750.9361715,
+    "seen": 1796502793.4857855,
+    "ast_hash": "9574eac6bf3d1171f28627105664c56b",
+    "semantic_hash": "9574eac6bf3d1171f28627105664c56b"
+  },
+  "inc/SubScene.hpp": {
+    "mtime": 1794843193.7272873,
+    "seen": 1796502793.4858341,
+    "ast_hash": "02d87830fa45f390d994d8ec1c94ec0b",
+    "semantic_hash": "02d87830fa45f390d994d8ec1c94ec0b"
+  },
+  "inc/Summergasm.hpp": {
+    "mtime": 1793482750.9361715,
+    "seen": 1796502793.485883,
+    "ast_hash": "46d4a7b60f220e7d1e3e1cf5ab8f596d",
+    "semantic_hash": "46d4a7b60f220e7d1e3e1cf5ab8f596d"
+  },
+  "inc/Transition.hpp": {
+    "mtime": 1794515857.6786325,
+    "seen": 1796502793.4859562,
+    "ast_hash": "ae2369dca1a582a1f94fc009111cd373",
+    "semantic_hash": "ae2369dca1a582a1f94fc009111cd373"
+  },
+  "inc/imgui.hpp": {
+    "mtime": 1769117165.616858,
+    "seen": 1796502793.4860058,
+    "ast_hash": "5d9d06f9016cf4988605b263f197378d",
+    "semantic_hash": "5d9d06f9016cf4988605b263f197378d"
+  },
+  "inc/includes.hpp": {
+    "mtime": 1796502656.473223,
+    "seen": 1796502793.486055,
+    "ast_hash": "81f3db7d272f47c06bb6f66865fccc6f",
+    "semantic_hash": "81f3db7d272f47c06bb6f66865fccc6f"
+  },
+  "inc/lua_include.hpp": {
+    "mtime": 1793482750.9361715,
+    "seen": 1796502793.4861052,
+    "ast_hash": "86c1275e8466d59ee997d023bd9d5eeb",
+    "semantic_hash": "86c1275e8466d59ee997d023bd9d5eeb"
+  },
+  "inc/mylua.hpp": {
+    "mtime": 1796502656.473223,
+    "seen": 1796502793.4861553,
+    "ast_hash": "49bdeaeb42fe66be64922faa44d2533e",
+    "semantic_hash": "49bdeaeb42fe66be64922faa44d2533e"
+  },
+  "inc/pch.h": {
+    "mtime": 1793482750.9361715,
+    "seen": 1796502793.4862044,
+    "ast_hash": "7bea42ef057e3cfa5396414a720dce33",
+    "semantic_hash": "7bea42ef057e3cfa5396414a720dce33"
+  },
+  "material_editor/inc/editor/MaterialEditor.hpp": {
+    "mtime": 1794683248.2614489,
+    "seen": 1796502793.4862556,
+    "ast_hash": "fee8ebe257810c1566fa24383aa9cd2a",
+    "semantic_hash": "fee8ebe257810c1566fa24383aa9cd2a"
+  },
+  "material_editor/inc/editor/PreviewMeshes.hpp": {
+    "mtime": 1794683249.0447004,
+    "seen": 1796502793.486316,
+    "ast_hash": "bd596275128af2467b4cb5505d7713f9",
+    "semantic_hash": "bd596275128af2467b4cb5505d7713f9"
+  },
+  "material_editor/inc/editor/PreviewRenderer.hpp": {
+    "mtime": 1794683336.2686481,
+    "seen": 1796502793.4863713,
+    "ast_hash": "8786d10ba582fcf7c5ecf295633cbf00",
+    "semantic_hash": "8786d10ba582fcf7c5ecf295633cbf00"
+  },
+  "material_editor/inc/editor/SgmHighlight.hpp": {
+    "mtime": 1794685429.6732705,
+    "seen": 1796502793.4864254,
+    "ast_hash": "0b29980ea30b30d9fd3020633e56c585",
+    "semantic_hash": "0b29980ea30b30d9fd3020633e56c585"
+  },
+  "material_editor/inc/sgm/Ast.hpp": {
+    "mtime": 1794682245.56931,
+    "seen": 1796502793.486478,
+    "ast_hash": "5ea6e12acf703639c55a453e540f5ba1",
+    "semantic_hash": "5ea6e12acf703639c55a453e540f5ba1"
+  },
+  "material_editor/inc/sgm/Compiler.hpp": {
+    "mtime": 1794682803.0473714,
+    "seen": 1796502793.4865322,
+    "ast_hash": "d31cb6da10fbb10d7b0a287aab581975",
+    "semantic_hash": "d31cb6da10fbb10d7b0a287aab581975"
+  },
+  "material_editor/inc/sgm/GlslLibrary.hpp": {
+    "mtime": 1794682542.6264162,
+    "seen": 1796502793.4865847,
+    "ast_hash": "4c76713bd4023d2e1157e865c8c66296",
+    "semantic_hash": "4c76713bd4023d2e1157e865c8c66296"
+  },
+  "material_editor/inc/sgm/NodeLibrary.hpp": {
+    "mtime": 1794682782.2394135,
+    "seen": 1796502793.4866498,
+    "ast_hash": "c0239ddbc3fde9e9ce39b1ab271e4f33",
+    "semantic_hash": "c0239ddbc3fde9e9ce39b1ab271e4f33"
+  },
+  "material_editor/inc/sgm/Types.hpp": {
+    "mtime": 1794682144.8848493,
+    "seen": 1796502793.4867017,
+    "ast_hash": "a643e3e9395652aef8e3ad72c832453e",
+    "semantic_hash": "a643e3e9395652aef8e3ad72c832453e"
+  },
+  "material_editor/src/editor/MaterialEditor.cpp": {
+    "mtime": 1794693606.22946,
+    "seen": 1796502793.4867554,
+    "ast_hash": "3bce9f2f7480ea2a3d694c4a4a2e942a",
+    "semantic_hash": "3bce9f2f7480ea2a3d694c4a4a2e942a"
+  },
+  "material_editor/src/editor/PreviewMeshes.cpp": {
+    "mtime": 1794683285.6249757,
+    "seen": 1796502793.4868817,
+    "ast_hash": "91c704779645b3f2a4c6b7036183ac91",
+    "semantic_hash": "91c704779645b3f2a4c6b7036183ac91"
+  },
+  "material_editor/src/editor/PreviewRenderer.cpp": {
+    "mtime": 1794683337.0499823,
+    "seen": 1796502793.4870872,
+    "ast_hash": "a6f91da55b2d3196d1f060f8119e8dd4",
+    "semantic_hash": "a6f91da55b2d3196d1f060f8119e8dd4"
+  },
+  "material_editor/src/editor/SgmHighlight.cpp": {
+    "mtime": 1794685602.4413872,
+    "seen": 1796502793.487154,
+    "ast_hash": "8f010521b6f16102f82c9bdc00814a4e",
+    "semantic_hash": "8f010521b6f16102f82c9bdc00814a4e"
+  },
+  "material_editor/src/sgm/Compiler.cpp": {
+    "mtime": 1794683851.0080688,
+    "seen": 1796502793.4872098,
+    "ast_hash": "ea17b5e409ea49f11e4d269fa611af19",
+    "semantic_hash": "ea17b5e409ea49f11e4d269fa611af19"
+  },
+  "material_editor/src/sgm/GlslLibrary.cpp": {
+    "mtime": 1794682543.4096944,
+    "seen": 1796502793.4872644,
+    "ast_hash": "25447f5033a24b644a4f2ccb03b1208c",
+    "semantic_hash": "25447f5033a24b644a4f2ccb03b1208c"
+  },
+  "material_editor/src/sgm/NodeLibrary.cpp": {
+    "mtime": 1794682783.0703325,
+    "seen": 1796502793.4873195,
+    "ast_hash": "809b1173a25554c2dc0143f9dd05bb58",
+    "semantic_hash": "809b1173a25554c2dc0143f9dd05bb58"
+  },
+  "material_editor/src/sgm/Parser.cpp": {
+    "mtime": 1794683892.5394988,
+    "seen": 1796502793.4873717,
+    "ast_hash": "a4fbab4ab810e1f063f34b0b419add17",
+    "semantic_hash": "a4fbab4ab810e1f063f34b0b419add17"
+  },
+  "material_editor/src/sgm/Types.cpp": {
+    "mtime": 1794683893.3311799,
+    "seen": 1796502793.4874246,
+    "ast_hash": "c99aa242b28ce7ddce71766de4b424a4",
+    "semantic_hash": "c99aa242b28ce7ddce71766de4b424a4"
+  },
+  "material_editor/standalone/main.cpp": {
+    "mtime": 1794684126.740548,
+    "seen": 1796502793.4875832,
+    "ast_hash": "66bd719649a1ac9c33768c944f061cce",
+    "semantic_hash": "66bd719649a1ac9c33768c944f061cce"
+  },
+  "material_editor/vscode-sgm/language-configuration.json": {
+    "mtime": 1794684801.8577156,
+    "seen": 1796502793.487662,
+    "ast_hash": "f15bf00b0d8d57d557b0e1cd78a390cf",
+    "semantic_hash": "f15bf00b0d8d57d557b0e1cd78a390cf",
+    "ast_empty": true
+  },
+  "material_editor/vscode-sgm/package.json": {
+    "mtime": 1794684801.0755837,
+    "seen": 1796502793.4876642,
+    "ast_hash": "231c1919acc2fde6e2fa80cabcfb2ebe",
+    "semantic_hash": "231c1919acc2fde6e2fa80cabcfb2ebe"
+  },
+  "material_editor/vscode-sgm/syntaxes/sgm.tmLanguage.json": {
+    "mtime": 1794684802.64549,
+    "seen": 1796502793.4877248,
+    "ast_hash": "74ebf270bd615aabc904452f29649fe5",
+    "semantic_hash": "74ebf270bd615aabc904452f29649fe5"
+  },
+  "src/CameraLens.cpp": {
+    "mtime": 1796502640.1311054,
+    "seen": 1796502793.487785,
+    "ast_hash": "558ba04364c6d86836f37fe4ffe6e2cf",
+    "semantic_hash": "558ba04364c6d86836f37fe4ffe6e2cf"
+  },
+  "src/Dialog.cpp": {
+    "mtime": 1793482750.9779997,
+    "seen": 1796502793.48784,
+    "ast_hash": "746887921b516125a9ed712651b7192c",
+    "semantic_hash": "746887921b516125a9ed712651b7192c"
+  },
+  "src/FoldingMap.cpp": {
+    "mtime": 1794434198.85024,
+    "seen": 1796502793.4878924,
+    "ast_hash": "b510be7d4b550dd533a2251537f28836",
+    "semantic_hash": "b510be7d4b550dd533a2251537f28836"
+  },
+  "src/GameState.cpp": {
+    "mtime": 1793482750.9779997,
+    "seen": 1796502793.4879432,
+    "ast_hash": "8c2b3700a8e6132711eb1bda74644af2",
+    "semantic_hash": "8c2b3700a8e6132711eb1bda74644af2"
+  },
+  "src/LuaConsoleData.cpp": {
+    "mtime": 1793482750.9779997,
+    "seen": 1796502793.487993,
+    "ast_hash": "fcbce982b4e1a9127d14954fbed188d5",
+    "semantic_hash": "fcbce982b4e1a9127d14954fbed188d5"
+  },
+  "src/MapContent.cpp": {
+    "mtime": 1794429872.6101894,
+    "seen": 1796502793.4880438,
+    "ast_hash": "5024d94c1a9fa1d1487968b7d0f1b8e5",
+    "semantic_hash": "5024d94c1a9fa1d1487968b7d0f1b8e5"
+  },
+  "src/MapOverlay.cpp": {
+    "mtime": 1794434466.8648155,
+    "seen": 1796502793.4880946,
+    "ast_hash": "a84dac11222e306479287a44fc2c70b5",
+    "semantic_hash": "a84dac11222e306479287a44fc2c70b5"
+  },
+  "src/MaterialEditorHost.cpp": {
+    "mtime": 1794683938.9936419,
+    "seen": 1796502793.4881442,
+    "ast_hash": "f6291fb5ac800053fb04bc5ef6e61090",
+    "semantic_hash": "f6291fb5ac800053fb04bc5ef6e61090"
+  },
+  "src/MaterialTexture.cpp": {
+    "mtime": 1794836907.9681654,
+    "seen": 1796502793.4881957,
+    "ast_hash": "97d1530966cfa5a4587bdd31ceee4bfb",
+    "semantic_hash": "97d1530966cfa5a4587bdd31ceee4bfb"
+  },
+  "src/Painter.cpp": {
+    "mtime": 1796502640.1311054,
+    "seen": 1796502793.4882462,
+    "ast_hash": "51b98d596591f4843fc04a976c931ad4",
+    "semantic_hash": "51b98d596591f4843fc04a976c931ad4"
+  },
+  "src/SceneRenderer.cpp": {
+    "mtime": 1796502620.0500863,
+    "seen": 1796502793.4882972,
+    "ast_hash": "d882c98bdc2c0b4a1f719494e9eb232f",
+    "semantic_hash": "d882c98bdc2c0b4a1f719494e9eb232f"
+  },
+  "src/Settings.cpp": {
+    "mtime": 1793482750.9779997,
+    "seen": 1796502793.4883492,
+    "ast_hash": "cc5c1c006e849bcf665e473ffbf8b4ed",
+    "semantic_hash": "cc5c1c006e849bcf665e473ffbf8b4ed"
+  },
+  "src/SignalManager.cpp": {
+    "mtime": 1793482750.9800043,
+    "seen": 1796502793.488401,
+    "ast_hash": "bb3f0c064defdd1f02883e9a410e9374",
+    "semantic_hash": "bb3f0c064defdd1f02883e9a410e9374"
+  },
+  "src/SubScene.cpp": {
+    "mtime": 1794843530.4041817,
+    "seen": 1796502793.4884558,
+    "ast_hash": "eba4af7b7c8f12825460ec5a4a617d5a",
+    "semantic_hash": "eba4af7b7c8f12825460ec5a4a617d5a"
+  },
+  "src/Transition.cpp": {
+    "mtime": 1794515862.5844781,
+    "seen": 1796502793.4885042,
+    "ast_hash": "3ba84ede0df39e186bee2fe5c08acfad",
+    "semantic_hash": "3ba84ede0df39e186bee2fe5c08acfad"
+  },
+  "src/callbacks.cpp": {
+    "mtime": 1793482750.9800043,
+    "seen": 1796502793.4885647,
+    "ast_hash": "31661efda0c25e11eee17d51170d7c51",
+    "semantic_hash": "31661efda0c25e11eee17d51170d7c51"
+  },
+  "src/dialog/CharacterData.cpp": {
+    "mtime": 1793482750.9800043,
+    "seen": 1796502793.488614,
+    "ast_hash": "bca955cea0dfc0e4d3fad36fb72743f5",
+    "semantic_hash": "bca955cea0dfc0e4d3fad36fb72743f5"
+  },
+  "src/dialog/CharacterData.hpp": {
+    "mtime": 1793482750.9800043,
+    "seen": 1796502793.4886684,
+    "ast_hash": "8d8efff3e5bb03ad41974b1cd639235c",
+    "semantic_hash": "8d8efff3e5bb03ad41974b1cd639235c"
+  },
+  "src/dialog/DialogBox.cpp": {
+    "mtime": 1793482750.9800043,
+    "seen": 1796502793.48872,
+    "ast_hash": "97d1c62a50185b26e02ea909e404464b",
+    "semantic_hash": "97d1c62a50185b26e02ea909e404464b"
+  },
+  "src/dialog/DialogCharacters.cpp": {
+    "mtime": 1793491789.1483557,
+    "seen": 1796502793.4887714,
+    "ast_hash": "8f3ff416ff7c241ebbcb6827ee8bc517",
+    "semantic_hash": "8f3ff416ff7c241ebbcb6827ee8bc517"
+  },
+  "src/dialog/DialogChoices.cpp": {
+    "mtime": 1793482750.9800043,
+    "seen": 1796502793.4888225,
+    "ast_hash": "55f7e025eea3c013020eeed8cd386067",
+    "semantic_hash": "55f7e025eea3c013020eeed8cd386067"
+  },
+  "src/dialog/DialogCommon.cpp": {
+    "mtime": 1793482750.9800043,
+    "seen": 1796502793.4888725,
+    "ast_hash": "98481d3a190ee72ed74e57ae59fa8275",
+    "semantic_hash": "98481d3a190ee72ed74e57ae59fa8275"
+  },
+  "src/dialog/DialogCommon.hpp": {
+    "mtime": 1793482750.9800043,
+    "seen": 1796502793.4889333,
+    "ast_hash": "f99bca061b0015d8bb3c43d69441b387",
+    "semantic_hash": "f99bca061b0015d8bb3c43d69441b387"
+  },
+  "src/dialog/DialogControls.cpp": {
+    "mtime": 1793482750.9800043,
+    "seen": 1796502793.4889853,
+    "ast_hash": "34020b295f5393c95182afaf8467ad23",
+    "semantic_hash": "34020b295f5393c95182afaf8467ad23"
+  },
+  "src/dialog/DialogLog.cpp": {
+    "mtime": 1793482750.9800043,
+    "seen": 1796502793.4890513,
+    "ast_hash": "bd71664ec8d5d8fbfa632af48d47a812",
+    "semantic_hash": "bd71664ec8d5d8fbfa632af48d47a812"
+  },
+  "src/dialog/DialogNodes.hpp": {
+    "mtime": 1793482750.9800043,
+    "seen": 1796502793.4891033,
+    "ast_hash": "7fae7fb1253e389953147ec7e19cb299",
+    "semantic_hash": "7fae7fb1253e389953147ec7e19cb299"
+  },
+  "src/dialog/DialogTails.cpp": {
+    "mtime": 1793482750.9800043,
+    "seen": 1796502793.489154,
+    "ast_hash": "ee942fc68ff2be1351070356b8888d16",
+    "semantic_hash": "ee942fc68ff2be1351070356b8888d16"
+  },
+  "src/imgui/audio.cpp": {
+    "mtime": 1793482745.8283422,
+    "seen": 1796502793.4892044,
+    "ast_hash": "eb3c2ecaa49464732a12a8cd0e311eb7",
+    "semantic_hash": "eb3c2ecaa49464732a12a8cd0e311eb7"
+  },
+  "src/imgui/console.cpp": {
+    "mtime": 1793482750.9800043,
+    "seen": 1796502793.4892852,
+    "ast_hash": "ad5b79b1aac1048cb19bec2e35097890",
+    "semantic_hash": "ad5b79b1aac1048cb19bec2e35097890"
+  },
+  "src/imgui/imgui.cpp": {
+    "mtime": 1794420168.752174,
+    "seen": 1796502793.489339,
+    "ast_hash": "68adb21025a7c3911384ea1fa44a3895",
+    "semantic_hash": "68adb21025a7c3911384ea1fa44a3895"
+  },
+  "src/imgui/settings_panel.cpp": {
+    "mtime": 1793482750.9800043,
+    "seen": 1796502793.4895544,
+    "ast_hash": "0d9c30938d2e1c567ce95848531ef9ee",
+    "semantic_hash": "0d9c30938d2e1c567ce95848531ef9ee"
+  },
+  "src/imgui/window_objects.cpp": {
+    "mtime": 1793491789.1483557,
+    "seen": 1796502793.4896474,
+    "ast_hash": "0112cf5ce7f689bd15cdbd6fde6b9104",
+    "semantic_hash": "0112cf5ce7f689bd15cdbd6fde6b9104"
+  },
+  "src/main.cpp": {
+    "mtime": 1796502656.473223,
+    "seen": 1796502793.4897323,
+    "ast_hash": "58d3bac2d0d50161e88b9562f0520616",
+    "semantic_hash": "58d3bac2d0d50161e88b9562f0520616"
+  },
+  "src/mylua.cpp": {
+    "mtime": 1796502656.4948547,
+    "seen": 1796502793.489797,
+    "ast_hash": "1d06635f3fa278c3107a6d4c622dd5f7",
+    "semantic_hash": "1d06635f3fa278c3107a6d4c622dd5f7"
+  },
+  "src/pch.cpp": {
+    "mtime": 1793482750.9800043,
+    "seen": 1796502793.4898515,
+    "ast_hash": "731029043f1ed7360ae41ddfd701664d",
+    "semantic_hash": "731029043f1ed7360ae41ddfd701664d"
+  },
+  "src/renpy/RenpyParser.cpp": {
+    "mtime": 1793482750.9848394,
+    "seen": 1796502793.489917,
+    "ast_hash": "9f9de114335a18e72f58e6c6b39fda9e",
+    "semantic_hash": "9f9de114335a18e72f58e6c6b39fda9e"
+  },
+  "src/renpy/RenpyParser.h": {
+    "mtime": 1793482750.9848394,
+    "seen": 1796502793.489987,
+    "ast_hash": "cdb8f9d31d962300c96ee15f8fa215f7",
+    "semantic_hash": "cdb8f9d31d962300c96ee15f8fa215f7"
+  },
+  "src/setup_lua.cpp": {
+    "mtime": 1793482745.8298469,
+    "seen": 1796502793.490054,
+    "ast_hash": "b591a04ac84ada855ed9e9aab7c14e29",
+    "semantic_hash": "b591a04ac84ada855ed9e9aab7c14e29"
+  },
+  "utils/annotate_character_mouths.py": {
+    "mtime": 1793482750.9848394,
+    "seen": 1796502793.490109,
+    "ast_hash": "b026f5cb4fffa1557148a2f47e86d197",
+    "semantic_hash": "b026f5cb4fffa1557148a2f47e86d197"
+  },
+  "utils/character_aliases.py": {
+    "mtime": 1793482750.9848394,
+    "seen": 1796502793.4901655,
+    "ast_hash": "c9dc52df896dd261a55753276484953f",
+    "semantic_hash": "c9dc52df896dd261a55753276484953f"
+  },
+  "utils/generate_character_data.py": {
+    "mtime": 1793482750.9863565,
+    "seen": 1796502793.4902196,
+    "ast_hash": "fe3b8e5fb3c651dc051a36f11384263a",
+    "semantic_hash": "fe3b8e5fb3c651dc051a36f11384263a"
+  }
+}
