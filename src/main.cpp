@@ -76,6 +76,7 @@ int main(void) try
         g->home_folder = SSS::PWD.substr(0, n + key.size() + 1);
         g->resources_folder = g->home_folder + "resources/";
         g->lua_folder = g->resources_folder + "lua/";
+        g->scripts_folder = g->home_folder + "lua/";
         g->assets_folder = g->resources_folder + "assets/";
         g->dialogs_folder = g->resources_folder + "dialogs/";
         g->characters_folder = g->resources_folder + "characters/";

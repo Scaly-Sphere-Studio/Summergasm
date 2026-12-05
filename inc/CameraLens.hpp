@@ -27,3 +27,17 @@ float getLensTargetAspect();
 // target's aspect, see above) applied
 glm::mat4 lensProjection(SSS::GL::Camera const& camera);
 glm::mat4 lensVP(SSS::GL::Camera const& camera);
+
+// The world ray under a cursor (window pixels, y down), through lensVP: its
+// origin on the near plane & its direction (to the far plane, not normalized)
+struct CursorRay {
+    glm::vec3 origin;
+    glm::vec3 direction;
+};
+CursorRay cursorRay(SSS::GL::Camera const& camera, glm::vec2 cursor, glm::ivec2 window);
+// Where the cursor's ray hits the plane through point, facing normal (world
+// space). None when parallel, behind the camera, or the window is empty.
+std::optional<glm::vec3> cursorOnPlane(SSS::GL::Camera const& camera, glm::vec2 cursor,
+    glm::ivec2 window, glm::vec3 point, glm::vec3 normal);
+// Window pixels (y down) of a world point, through lensVP. None behind the camera.
+std::optional<glm::vec2> worldToScreen(SSS::GL::Camera const& camera, glm::vec3 point, glm::ivec2 window);

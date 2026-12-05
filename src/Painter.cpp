@@ -166,15 +166,9 @@ void Painter::stroke(SSS::GL::Camera::Shared const& camera, int cursor_x, int cu
     }
 
     // Cursor ray (world space), from the near to the far plane
-    glm::vec2 const ndc{ 2.f * cursor_x / window_w - 1.f, 1.f - 2.f * cursor_y / window_h };
-    glm::mat4 const inverse_vp = glm::inverse(lensVP(*camera));
-    // (not named near & far: windows.h defines them)
-    glm::vec4 near_point = inverse_vp * glm::vec4(ndc, -1.f, 1.f);
-    glm::vec4 far_point = inverse_vp * glm::vec4(ndc, 1.f, 1.f);
-    near_point /= near_point.w;
-    far_point /= far_point.w;
-    glm::vec3 const origin = glm::vec3(near_point);
-    glm::vec3 const direction = glm::vec3(far_point) - origin;
+    CursorRay const ray = cursorRay(*camera, glm::vec2(cursor_x, cursor_y), glm::ivec2(window_w, window_h));
+    glm::vec3 const origin = ray.origin;
+    glm::vec3 const direction = ray.direction;
 
     // Hit on the surface's plane: its local axes are the rotation's columns
     glm::vec3 const normal = _surface_rotation[2];

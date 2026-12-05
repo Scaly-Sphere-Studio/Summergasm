@@ -83,7 +83,8 @@ Typed in the in-game console. Quotes around the argument are optional.
 | Function | Arguments | Description |
 |---|---|---|
 | `help` | `[filter]` | List commands & Lua functions whose name contains `filter` |
-| `file_script` | `path` | Run `resources/lua/<path>.lua` once |
+| `file_script` | `path` | Run `lua/<path>.lua` (versioned with the game) or `resources/lua/<path>.lua` once |
+| `script_path` | `name` | Full path of `lua/<name>.lua` or `resources/lua/<name>.lua`, e.g. `loadfile(script_path("petanque/rules"), "t", _ENV)` to run a module in a scene's environment |
 | `load_scene` | `scene_name, [options]` | Load & run a scene, unloads the menu. `options.transition`: see [Transitions](#transitions) |
 | `unload_scene` | `[scene_name]` | Unload a scene, default: the current one |
 | `reload_scene` | `[scene_name]` | Reload a scene if its script compiles, default: the current one |
@@ -93,6 +94,22 @@ Typed in the in-game console. Quotes around the argument are optional.
 | `menu` | `[options]` | Unload every scene & return to the menu (same options as `load_scene`) |
 | `console_set_env` | `scene_name` | Run console commands in a running scene's environment |
 | `console_reset_env` | | Run console commands in the global environment |
+
+Scenes are looked up in `lua/` (scripts versioned in this repository, e.g. the pétanque minigame) before `resources/lua/` (shared resources); both are registered at start.
+
+#### Input, camera & dev helpers
+
+| Function | Arguments | Description |
+|---|---|---|
+| `get_scroll` | | Mouse wheel scrolled this frame (positive: up) |
+| `cursor_on_plane` | `camera, cx, cy, w, h, point, normal` | World point `x, y, z` under the cursor (window pixels) on the plane through `point` facing `normal` (`vec3`), `nil` if none |
+| `world_to_screen` | `camera, pos, w, h` | Window pixels `x, y` (y down) of a world point, `nil` behind the camera |
+| `set_camera_rotation` / `get_camera_rotation` | `camera, pitch, yaw` / `camera` | Camera angles in degrees (`camera.rotation` is mis-bound in SSS::GL) |
+| `texture_set_repeat` | `texture, on` | Repeat (wrap) the texture instead of clamping it |
+| `screenshot` | | Save the next frame in `screenshots/` (like F10) |
+| `quit` | | Close the game |
+
+Dev environment variables: `SUMMERGASM_LUA=<code>` runs once after `global_setup.lua`, then `SUMMERGASM_SCENE=<name>` loads that scene, e.g. `SUMMERGASM_LUA="petanque_autotest='m1'" SUMMERGASM_SCENE=petanque` runs the pétanque scene's scripted checks ([lua/petanque/autotest.lua](lua/petanque/autotest.lua)).
 
 ### Transitions
 
@@ -340,6 +357,9 @@ Colors are sRGB `vec3`.
 | `SceneRenderer.new` | `[camera]` | New renderer |
 | `:addPlane` | `plane` | Add a plane |
 | `:removePlane` | `plane` | Remove a plane, and forget its settings below |
+| `:setSphere` / `:getSphere` | `plane, on` / `plane` | Draw the plane's disc as a ball facing the camera (shared by every renderer) |
+| `:setRoll` | `plane, dir, speed` | Rolling as a texture effect: the texture slides along `dir` (`vec2`, texture space) at `speed` texture widths per second (the texture must repeat) |
+| `:getRollOffset` / `:resetRoll` | `plane` | Current texture offset / back to none |
 | `:addScrollLayer` | `{ planes }` | Add the planes as a scroll layer: tiles lined up along x from x = 0, scrolling & wrapping together |
 | `:clearScrollLayers` | | Stop scrolling all layers (their planes stay) |
 | `.scroll_layer_count` | *read-only* | Number of scroll layers |
@@ -450,6 +470,55 @@ Created with `PointLight.new()`, added with `SceneRenderer:addLight()`. Distance
 | `shadow_softness` | number | Minimum penumbra size, in shadow map texels |
 | `shadow_ambient` | number | Share of the ambient light hidden by the cast shadows |
 | `size` | number | Radius of the light source (0: point), widens penumbras |
+
+### Pétanque minigame
+
+3v3 against the AI team on a court whose ground is a live texture of materials (gravel, sand, dirt, grass). Scene: [lua/petanque.lua](lua/petanque.lua), modules in [lua/petanque/](lua/petanque/) (`config.lua`: every tunable). Physics & terrain in C++: [inc/Petanque/](inc/Petanque/). Court coordinates in meters: `x` along (0: the throwing end), `y` across (centered), `z` up.
+
+#### `TerrainMap`
+
+| Member | Arguments | Description |
+|---|---|---|
+| `TerrainMap.new` | `cells_x, cells_y, size_x, size_y, [display_scale = 4]` | Grid of cells over the court (meters), texture of `display_scale` texels per cell |
+| `TerrainMap.GRAVEL`, `.SAND`, `.DIRT`, `.GRASS` | | Material ids |
+| `.texture` | *read-only* | The ground's look, e.g. `GL.Plane.new(terrain.texture)` |
+| `.size_x`, `.size_y`, `.cells_x`, `.cells_y` | *read-only* | |
+| `.light_dir`, `.height_shade`, `.disturb_shade` | `vec3`, number | Slope shading & darkening of disturbed ground |
+| `:setMaterial` / `:getMaterial` | `id, {fields}` / `id` | `roll_friction`, `drag`, `restitution`, `absorb`, `deflection`, `softness`, `disturb_gain`, `grip`, `color_a`, `color_b`, `grain` (see [TerrainMap.hpp](inc/Petanque/TerrainMap.hpp)); missing fields kept |
+| `:setSwatch` | `id, texture \| path \| nil, tile` | An image tiled every `tile` meters instead of the material's grain |
+| `:fill` | `id` | Whole court of one material, flat |
+| `:paintCircle` | `id, x, y, radius, strength, feather` | Weights shifted toward a material in a disc |
+| `:paintNoise` | `id, threshold, scale, [seed]` | Patches where a noise (`scale`: per meter) is over `threshold` |
+| `:stampCrater` | `x, y, radius, depth, rim` | Dent with a raised rim, ground disturbed |
+| `:disturb` | `x, y, radius, amount` | Disturbance added in a disc |
+| `:resetHeight` / `:relax` | / `rate, dt` | Flat & untouched again / heal over time |
+| `:height`, `:dominant`, `:disturbance`, `:weights` | `x, y` | Ground at a point (`weights`: 4 values, sum 1) |
+| `:update` | | Recompose what changed & upload. Every frame |
+
+#### `PetanqueSim`
+
+| Member | Arguments | Description |
+|---|---|---|
+| `PetanqueSim.new` | `terrain` | Physics on a `TerrainMap` |
+| `:setParams` / `:getParam` | `{fields}` / `name` | See `SimParams` in [PetanqueSim.hpp](inc/Petanque/PetanqueSim.hpp) |
+| `:addBall` | `"boule" \| "cochonnet", [team], [owner]` | New ball in the hand, returns its id |
+| `:removeBall` / `:clearBalls` | `id` / | |
+| `:setMods` / `:clearMods` | `id, {fields}` / `id` | Power-up modifiers (`BallMods`) |
+| `:place` / `:pickUp` | `id, x, y, [z]` / `id` | At rest on the court / back in the hand |
+| `:throw` | `id, ox, oy, oz, angle, speed, loft, [spin]` | Angle & loft in degrees, speed in m/s |
+| `:steer` / `:steerAuthority` | `id, input` / `id` | Bend a thrown ball's path (-1 right, 1 left) this frame / what's left of the control (0-1) |
+| `:getBall` | `id` | `x, y, z, vx, vy, vz, phase` (`"hand"`, `"flight"`, `"rolling"`, `"rest"`, `"dead"`) |
+| `:phase`, `:radius` | `id` | |
+| `:distance` | `a, b` | Gap between two balls' surfaces on the ground |
+| `:isSettled` | | No ball flying or rolling |
+| `:step` | `dt` | Fixed substeps |
+| `:pollEvents` | | `{ {type, id, other, x, y, z, speed}, ... }`, types `land`, `bounce`, `stop`, `hit`, `out` |
+| `:predict` | `ox, oy, oz, angle, speed, loft, spin, mods, "flight" \| "full", [kind]` | `points` (flat `x, y, z`), `land_x, land_y, stop_x, stop_y, out, landed`: alone, no randomness |
+| `:solveSpeed` | `ox, oy, oz, angle, loft, distance, mods, mode, [kind]` | Speed to stop (`"full"`) / land at a distance |
+| `:renderSide` | `texture, w, h, ox, oy, angle, points, trail, range, height` | Side view of a throw's line into a texture |
+| `:seed` | `n` | Seed of the randomness (gravel kicks) |
+
+`petanque_tex.ball(size, rgb, line_rgb, "boule" \| "cochonnet", [seed])`, `.shadow(size)`, `.disc(size, rgb, [soft])`, `.ring(size, rgb, thickness)`, `.gradient(w, h, top, bottom, [alpha_top], [alpha_bottom])`: procedural textures (colors `0xRRGGBB`).
 
 ### `vec2`
 

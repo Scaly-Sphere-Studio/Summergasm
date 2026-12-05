@@ -60,6 +60,9 @@ public:
 };
 
 void mylua_register_scripts();
+// Full path of a script (name relative to the scripts folders, ".lua"
+// included): in scripts_folder if it exists there, else in lua_folder
+std::string mylua_script_path(std::string const& name);
 bool mylua_file_script(std::string const& path);
 bool mylua_run_active_scenes();
 bool mylua_load_scene(std::string const& scene_name);

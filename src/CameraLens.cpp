@@ -59,3 +59,40 @@ glm::mat4 lensVP(SSS::GL::Camera const& camera)
 {
     return lensProjection(camera) * camera.getView();
 }
+
+CursorRay cursorRay(SSS::GL::Camera const& camera, glm::vec2 cursor, glm::ivec2 window)
+{
+    glm::vec2 const size = glm::max(glm::vec2(window), glm::vec2(1.f));
+    glm::vec2 const ndc{ 2.f * cursor.x / size.x - 1.f, 1.f - 2.f * cursor.y / size.y };
+    glm::mat4 const inverse_vp = glm::inverse(lensVP(camera));
+    // (not named near & far: windows.h defines them)
+    glm::vec4 near_point = inverse_vp * glm::vec4(ndc, -1.f, 1.f);
+    glm::vec4 far_point = inverse_vp * glm::vec4(ndc, 1.f, 1.f);
+    near_point /= near_point.w;
+    far_point /= far_point.w;
+    return { glm::vec3(near_point), glm::vec3(far_point) - glm::vec3(near_point) };
+}
+
+std::optional<glm::vec3> cursorOnPlane(SSS::GL::Camera const& camera, glm::vec2 cursor,
+    glm::ivec2 window, glm::vec3 point, glm::vec3 normal)
+{
+    if (window.x <= 0 || window.y <= 0)
+        return std::nullopt;
+    CursorRay const ray = cursorRay(camera, cursor, window);
+    float const facing = glm::dot(ray.direction, normal);
+    if (std::abs(facing) < 1e-6f)
+        return std::nullopt;
+    float const t = glm::dot(point - ray.origin, normal) / facing;
+    if (t < 0.f)
+        return std::nullopt;
+    return ray.origin + ray.direction * t;
+}
+
+std::optional<glm::vec2> worldToScreen(SSS::GL::Camera const& camera, glm::vec3 point, glm::ivec2 window)
+{
+    glm::vec4 const clip = lensVP(camera) * glm::vec4(point, 1.f);
+    if (clip.w <= 1e-6f)
+        return std::nullopt;
+    glm::vec2 const ndc = glm::vec2(clip) / clip.w;
+    return glm::vec2((ndc.x + 1.f) * 0.5f * window.x, (1.f - ndc.y) * 0.5f * window.y);
+}

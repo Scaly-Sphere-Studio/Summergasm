@@ -50,6 +50,9 @@
     <ClCompile Include="src\Painter.cpp" />
     <ClCompile Include="src\MaterialTexture.cpp" />
     <ClCompile Include="src\SubScene.cpp" />
+    <ClCompile Include="src\Petanque\TerrainMap.cpp" />
+    <ClCompile Include="src\Petanque\PetanqueSim.cpp" />
+    <ClCompile Include="src\Petanque\PetanqueLua.cpp" />
     <ClCompile Include="src\MaterialEditorHost.cpp" />
     <ClCompile Include="src\MapContent.cpp" />
     <ClCompile Include="src\MapOverlay.cpp" />
@@ -77,6 +80,9 @@
     <ClInclude Include="inc\Painter.hpp" />
     <ClInclude Include="inc\MaterialTexture.hpp" />
     <ClInclude Include="inc\SubScene.hpp" />
+    <ClInclude Include="inc\Petanque\TerrainMap.hpp" />
+    <ClInclude Include="inc\Petanque\PetanqueSim.hpp" />
+    <ClInclude Include="inc\Petanque\PetanqueLua.hpp" />
     <ClInclude Include="inc\GLStateGuard.hpp" />
     <ClInclude Include="inc\MaterialEditorHost.hpp" />
     <ClInclude Include="inc\MapContent.hpp" />

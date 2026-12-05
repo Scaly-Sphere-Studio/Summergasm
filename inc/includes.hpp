@@ -32,6 +32,9 @@ struct GlobalData {
     std::string home_folder;
     std::string resources_folder;
     std::string lua_folder;
+    // Scripts versioned with the game (<repo>/lua/), looked up before
+    // lua_folder: a scene or file_script found in both runs this one
+    std::string scripts_folder;
     std::string assets_folder;
     // Ren'Py scripts (.rpy, .txt) played by the dialog node, see Dialog.hpp
     std::string dialogs_folder;

@@ -1,6 +1,12 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <Filter Include="Source Files\Petanque">
+      <UniqueIdentifier>{9de784a6-6a39-4d02-a6c8-b30f85d9e1e4}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Header Files\Petanque">
+      <UniqueIdentifier>{a50e3f22-54c6-4ff1-a400-90911845fb04}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Header Files">
       <UniqueIdentifier>{93995380-89BD-4b04-88EB-625FBE52EBFB}</UniqueIdentifier>
       <Extensions>h;hh;hpp;hxx;h++;hm;inl;inc;ipp;xsd</Extensions>
@@ -72,6 +78,15 @@
     </ClCompile>
     <ClCompile Include="src\SubScene.cpp">
       <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Petanque\TerrainMap.cpp">
+      <Filter>Source Files\Petanque</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Petanque\PetanqueSim.cpp">
+      <Filter>Source Files\Petanque</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Petanque\PetanqueLua.cpp">
+      <Filter>Source Files\Petanque</Filter>
     </ClCompile>
     <ClCompile Include="src\MaterialEditorHost.cpp">
       <Filter>Source Files</Filter>
@@ -170,6 +185,15 @@
     </ClInclude>
     <ClInclude Include="inc\SubScene.hpp">
       <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="inc\Petanque\TerrainMap.hpp">
+      <Filter>Header Files\Petanque</Filter>
+    </ClInclude>
+    <ClInclude Include="inc\Petanque\PetanqueSim.hpp">
+      <Filter>Header Files\Petanque</Filter>
+    </ClInclude>
+    <ClInclude Include="inc\Petanque\PetanqueLua.hpp">
+      <Filter>Header Files\Petanque</Filter>
     </ClInclude>
     <ClInclude Include="inc\GLStateGuard.hpp">
       <Filter>Header Files</Filter>

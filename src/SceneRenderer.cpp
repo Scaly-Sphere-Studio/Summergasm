@@ -435,6 +435,98 @@ glm::vec2 SceneRenderer::getCausticsWaterline(std::shared_ptr<SSS::GL::PlaneBase
         : glm::vec2(it->second.caustics_water_y, it->second.caustics_fade);
 }
 
+namespace {
+    // Sphere & rolling of the planes, shared by every renderer (see setSphere)
+    struct PlaneRoll {
+        // To tell a dead plane from a new one at the same address
+        std::weak_ptr<SSS::GL::PlaneBase> plane;
+        bool sphere{ false };
+        glm::vec2 dir{ 0.f };
+        float speed{ 0.f };
+        glm::vec2 offset{ 0.f };
+        std::chrono::steady_clock::time_point last{ std::chrono::steady_clock::now() };
+
+        // Offset advanced to now
+        glm::vec2 advance()
+        {
+            auto const now = std::chrono::steady_clock::now();
+            float const dt = std::min(std::chrono::duration<float>(now - last).count(), 0.25f);
+            last = now;
+            offset += dir * speed * dt;
+            offset -= glm::floor(offset);
+            return offset;
+        }
+    };
+    std::unordered_map<SSS::GL::PlaneBase const*, PlaneRoll>& plane_rolls()
+    {
+        static std::unordered_map<SSS::GL::PlaneBase const*, PlaneRoll> map;
+        return map;
+    }
+    // The plane's entry, nullptr if it has none (or a dead plane's)
+    PlaneRoll* find_roll(SSS::GL::PlaneBase const* plane)
+    {
+        auto& map = plane_rolls();
+        auto const it = map.find(plane);
+        if (it == map.end())
+            return nullptr;
+        if (it->second.plane.lock().get() != plane) {
+            map.erase(it);
+            return nullptr;
+        }
+        return &it->second;
+    }
+    PlaneRoll& get_roll(std::shared_ptr<SSS::GL::PlaneBase> const& plane)
+    {
+        if (PlaneRoll* roll = find_roll(plane.get()))
+            return *roll;
+        PlaneRoll& roll = plane_rolls()[plane.get()];
+        roll = PlaneRoll{};
+        roll.plane = plane;
+        return roll;
+    }
+}
+
+void SceneRenderer::setSphere(std::shared_ptr<SSS::GL::PlaneBase> const& plane, bool sphere)
+{
+    if (plane)
+        get_roll(plane).sphere = sphere;
+}
+
+bool SceneRenderer::getSphere(std::shared_ptr<SSS::GL::PlaneBase> const& plane)
+{
+    PlaneRoll const* roll = plane ? find_roll(plane.get()) : nullptr;
+    return roll && roll->sphere;
+}
+
+void SceneRenderer::setRoll(std::shared_ptr<SSS::GL::PlaneBase> const& plane, glm::vec2 dir, float speed)
+{
+    if (!plane)
+        return;
+    PlaneRoll& roll = get_roll(plane);
+    // Up to now at the previous motion, then the new one
+    roll.advance();
+    float const len = glm::length(dir);
+    roll.dir = len > 1e-6f ? dir / len : glm::vec2(0.f);
+    roll.speed = std::isfinite(speed) ? speed : 0.f;
+}
+
+glm::vec2 SceneRenderer::getRollOffset(std::shared_ptr<SSS::GL::PlaneBase> const& plane)
+{
+    PlaneRoll* roll = plane ? find_roll(plane.get()) : nullptr;
+    return roll ? roll->advance() : glm::vec2(0.f);
+}
+
+void SceneRenderer::resetRoll(std::shared_ptr<SSS::GL::PlaneBase> const& plane)
+{
+    if (!plane)
+        return;
+    PlaneRoll& roll = get_roll(plane);
+    roll.dir = glm::vec2(0.f);
+    roll.speed = 0.f;
+    roll.offset = glm::vec2(0.f);
+    roll.last = std::chrono::steady_clock::now();
+}
+
 bool SceneRenderer::_isScrollTile(SSS::GL::PlaneBase const* plane) const
 {
     for (auto const& layer : _scroll_layers) {
@@ -1017,6 +1109,8 @@ void SceneRenderer::_buildBatches()
             }
         }
         instance.blur_clamp = blur_clamp.value_or(scroll_tiles.contains(plane.get())) ? 1 : 0;
+        if (PlaneRoll* roll = find_roll(plane.get()); roll && roll->sphere)
+            instance.roll = glm::vec4(roll->advance(), 1.f, 0.f);
 
         // Planes without texture keep their instance (discarded by the shaders)
         if (auto const texture = plane->getTexture()) {

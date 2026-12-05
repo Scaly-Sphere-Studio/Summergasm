@@ -11,6 +11,7 @@
 #include "SubScene.hpp"
 #include "CameraLens.hpp"
 #include "MaterialEditorHost.hpp"
+#include "Petanque/PetanqueLua.hpp"
 #include "renpy/RenpyParser.h"
 
 #include <algorithm>
@@ -65,7 +66,7 @@ static void name_env_objects(sol::table const& env)
 static std::vector<std::string> scenes_order;
 
 Scene::Scene(std::string const& filename_) try
-    : filename(filename_), path(g->lua_folder + filename_)
+    : filename(filename_), path(mylua_script_path(filename_))
 {
     env = std::make_unique<sol::environment>(g->lua(), sol::create, g->lua().globals());
     if (!env->valid()) {
@@ -137,17 +138,31 @@ bool Scene::run()
     return false;
 }
 
+std::string mylua_script_path(std::string const& name)
+{
+    std::error_code ec;
+    if (!g->scripts_folder.empty() && std::filesystem::is_regular_file(g->scripts_folder + name, ec))
+        return g->scripts_folder + name;
+    return g->lua_folder + name;
+}
+
 void mylua_register_scripts()
 {
-    for (auto const& entry : std::filesystem::directory_iterator(g->lua_folder)) {
-        std::string const path = entry.path().string();
-        std::string const name = path.substr(path.rfind('/') + 1);
-        // Ensure filename ends with .lua
-        size_t dot = name.rfind('.');
-        if (dot == std::string::npos || name.substr(dot) != ".lua")
+    for (std::string const& folder : { g->scripts_folder, g->lua_folder }) {
+        std::error_code ec;
+        if (folder.empty() || !std::filesystem::is_directory(folder, ec))
             continue;
-        if (g->lua_scenes.count(name) == 0)
-            g->lua_scenes.try_emplace(name);
+        for (auto const& entry : std::filesystem::directory_iterator(folder, ec)) {
+            if (!entry.is_regular_file(ec))
+                continue;
+            std::string const name = entry.path().filename().string();
+            // Ensure filename ends with .lua
+            size_t dot = name.rfind('.');
+            if (dot == std::string::npos || name.substr(dot) != ".lua")
+                continue;
+            if (g->lua_scenes.count(name) == 0)
+                g->lua_scenes.try_emplace(name);
+        }
     }
 }
 
@@ -162,7 +177,7 @@ static std::string complete_script_name(std::string const& name)
 
 bool mylua_file_script(std::string const& path)
 {
-    std::string const real_path = g->lua_folder + complete_script_name(path);
+    std::string const real_path = mylua_script_path(complete_script_name(path));
     auto result = g->lua().safe_script_file(real_path, sol::script_pass_on_error);
     if (!result.valid()) {
         sol::error err = result;
@@ -560,7 +575,8 @@ struct LuaCommandHelp {
 };
 static std::map<std::string, LuaCommandHelp> const lua_commands_help{
     { "help",               { "[filter]",   "List commands & functions (aliases: h, ? [filter])" } },
-    { "file_script",        { "path",       "Run resources/lua/<path>.lua once" } },
+    { "file_script",        { "path",       "Run lua/<path>.lua (repo) or resources/lua/<path>.lua once" } },
+    { "script_path",        { "name",       "Full path of lua/<name>.lua (repo) or resources/lua/<name>.lua, for loadfile" } },
     { "load_scene",         { "scene_name, [options]", "Load & run a scene, unloads the menu (alias: ls <scene>). options.transition: see transition()" } },
     { "unload_scene",       { "[scene_name]", "Unload a scene, default: current one (alias: us [scene])" } },
     { "reload_scene",       { "[scene_name]", "Reload a scene if its script compiles, default: current one (alias: rs [scene])" } },
@@ -594,6 +610,15 @@ static std::map<std::string, LuaCommandHelp> const lua_commands_help{
     { "material_editor_new", { "name, [template]",      "Create material_editor/materials/<name>.sgm from a template (blank, unlit, lit, dissolve) & open it" } },
     { "material_editor_on_compiled", { "[function(name, shader, uniforms)]", "Called after each successful compile with the GL.Shaders & the uniform name of each param/texture. No argument: removes it" } },
     { "material_editor_close", { "",                    "Close the material editor window" } },
+    // Input & camera helpers
+    { "get_scroll",         { "",                       "Mouse wheel scrolled this frame (positive: up)" } },
+    { "cursor_on_plane",    { "camera, cx, cy, w, h, point, normal", "World point (x, y, z) under the cursor on the plane through point facing normal (vec3), nil if none" } },
+    { "world_to_screen",    { "camera, pos, w, h",      "Window pixels (x, y, y down) of a world point (vec3), nil if behind the camera" } },
+    { "set_camera_rotation", { "camera, pitch, yaw",    "Camera angles in degrees (camera.rotation is mis-bound in SSS::GL)" } },
+    { "get_camera_rotation", { "camera",                "Camera angles: pitch, yaw (degrees)" } },
+    // Dev
+    { "screenshot",         { "",                       "Save the next frame in screenshots/ (like F10)" } },
+    { "quit",               { "",                       "Close the game" } },
 };
 
 // Sorted names of the files in assets/<folder>, empty if it doesn't exist
@@ -1089,7 +1114,8 @@ bool setup_lua()
 {
     mylua_register_scripts();
     signals::installDefaults();
-    g->lua().open_libraries(sol::lib::base, sol::lib::string, sol::lib::math, sol::lib::debug);
+    g->lua().open_libraries(sol::lib::base, sol::lib::string, sol::lib::math, sol::lib::debug,
+        sol::lib::table, sol::lib::coroutine);
     sol::state& lua = g->lua();
     lua_setup_other_libs(lua);
     material_editor_setup_lua(lua);
@@ -1098,6 +1124,9 @@ bool setup_lua()
     lua["dt"] = 0.0;
     lua["time"] = 0.0;
     lua["file_script"] = mylua_file_script;
+    // script_path(name): full path of lua/<name> (repo) or resources/lua/<name>,
+    // e.g. loadfile(script_path("petanque/rules.lua"), "t", _ENV) in a scene
+    lua["script_path"] = [](std::string const& name) { return mylua_script_path(complete_script_name(name)); };
     // C++ functions return true on error, Lua ones return true on success
     lua["load_scene"] = [](std::string const& scene_name, sol::optional<sol::table> opts) {
         return !lua_switch_scene(opts, [scene_name]() { return mylua_load_scene(scene_name); });
@@ -1236,6 +1265,40 @@ bool setup_lua()
     lua["setLensShift"] = [](GL::Camera* cam, glm::vec2 shift) { setLensShift(*cam, shift); };
     lua["getLensShift"] = [](GL::Camera* cam) { return getLensShift(*cam); };
 
+    // Input & camera helpers
+    lua["get_scroll"] = []() { return g->scroll_y; };
+    // cursor_on_plane(camera, cx, cy, w, h, point, normal) -> x, y, z | nil
+    lua["cursor_on_plane"] = [](GL::Camera* cam, float cx, float cy, int w, int h, glm::vec3 point,
+        glm::vec3 normal) -> sol::optional<std::tuple<float, float, float>> {
+        if (!cam)
+            return sol::nullopt;
+        auto const hit = cursorOnPlane(*cam, glm::vec2(cx, cy), glm::ivec2(w, h), point, normal);
+        if (!hit)
+            return sol::nullopt;
+        return std::make_tuple(hit->x, hit->y, hit->z);
+    };
+    // world_to_screen(camera, pos, w, h) -> x, y | nil
+    lua["world_to_screen"] = [](GL::Camera* cam, glm::vec3 pos, int w, int h) -> sol::optional<std::tuple<float, float>> {
+        if (!cam)
+            return sol::nullopt;
+        auto const p = worldToScreen(*cam, pos, glm::ivec2(w, h));
+        if (!p)
+            return sol::nullopt;
+        return std::make_tuple(p->x, p->y);
+    };
+    lua["set_camera_rotation"] = [](GL::Camera* cam, float pitch, float yaw) {
+        if (cam) cam->setRotation(glm::vec2(pitch, yaw));
+    };
+    lua["get_camera_rotation"] = [](GL::Camera* cam) {
+        glm::vec2 const r = cam ? cam->getRotation() : glm::vec2(0.f);
+        return std::make_tuple(r.x, r.y);
+    };
+    // texture_set_repeat(texture, bool): GL_REPEAT wrapping (not bound by SSS::GL)
+    lua["texture_set_repeat"] = [](GL::Texture* t, bool repeat) { if (t) t->setRepeat(repeat); };
+    // Dev helpers
+    lua["screenshot"] = []() { if (g->window) g->window->saveScreenshot(); };
+    lua["quit"] = []() { if (g->window) glfwSetWindowShouldClose(g->window->getGLFWwindow(), GLFW_TRUE); };
+
     // Whole 3D scene of planes, see SceneRenderer.hpp
     auto scene_renderer = lua.new_usertype<SceneRenderer>("SceneRenderer", sol::factories(
         []() { return SceneRenderer::create(); },
@@ -1320,6 +1383,23 @@ bool setup_lua()
     };
     scene_renderer["getCastShadow"] = [](SceneRenderer& ren, GL::Plane* plane) {
         return ren.getCastShadow(GL::Plane::get(plane));
+    };
+    // Sphere & rolling of a plane (every renderer), see SceneRenderer::setSphere
+    scene_renderer["setSphere"] = [](SceneRenderer&, GL::Plane* plane, bool sphere) {
+        SceneRenderer::setSphere(GL::Plane::get(plane), sphere);
+    };
+    scene_renderer["getSphere"] = [](SceneRenderer&, GL::Plane* plane) {
+        return SceneRenderer::getSphere(GL::Plane::get(plane));
+    };
+    // setRoll(plane, dir (vec2, texture space), speed (texture widths / s))
+    scene_renderer["setRoll"] = [](SceneRenderer&, GL::Plane* plane, glm::vec2 dir, float speed) {
+        SceneRenderer::setRoll(GL::Plane::get(plane), dir, speed);
+    };
+    scene_renderer["getRollOffset"] = [](SceneRenderer&, GL::Plane* plane) {
+        return SceneRenderer::getRollOffset(GL::Plane::get(plane));
+    };
+    scene_renderer["resetRoll"] = [](SceneRenderer&, GL::Plane* plane) {
+        SceneRenderer::resetRoll(GL::Plane::get(plane));
     };
     scene_renderer["setShadowTransmission"] = [](SceneRenderer& ren, GL::Plane* plane, float transmission) {
         ren.setShadowTransmission(GL::Plane::get(plane), transmission);
@@ -1619,6 +1699,9 @@ bool setup_lua()
     };
     subscene["render"] = &SubScene::render;
 
+    // Pétanque minigame: TerrainMap & PetanqueSim, see src/Petanque/PetanqueLua.cpp
+    petanque_setup_lua(lua);
+
     // City map over the scene (M key), see MapOverlay.hpp
     sol::table map_overlay = lua.create_named_table("map_overlay");
     map_overlay["open"] = &MapOverlay::open;
@@ -1784,6 +1867,26 @@ bool setup_lua()
     g->ui_window = g->lua()["ui_window"];
 
     name_env_objects(lua.globals());
+
+    // Dev: SUMMERGASM_LUA=<code> runs once here (e.g. options of a scene),
+    // SUMMERGASM_SCENE=<name> loads that scene at start (over the menu)
+    char* start_lua = nullptr;
+    size_t start_lua_len = 0;
+    if (_dupenv_s(&start_lua, &start_lua_len, "SUMMERGASM_LUA") == 0 && start_lua) {
+        std::string const code = start_lua;
+        free(start_lua);
+        auto const result = lua.safe_script(code, sol::script_pass_on_error);
+        if (!result.valid())
+            LOG_CTX_ERR("SUMMERGASM_LUA", result.get<sol::error>().what());
+    }
+    char* start_scene = nullptr;
+    size_t start_scene_len = 0;
+    if (_dupenv_s(&start_scene, &start_scene_len, "SUMMERGASM_SCENE") == 0 && start_scene) {
+        std::string const name = start_scene;
+        free(start_scene);
+        if (!name.empty())
+            lua["load_scene"](name);
+    }
 
     return false;
 }

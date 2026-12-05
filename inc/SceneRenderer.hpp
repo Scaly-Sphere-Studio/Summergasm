@@ -287,6 +287,22 @@ public:
     // In tiles per second, the same for every plane
     float caustics_speed{ 0.05f };
 
+    // Sphere: the plane's disc drawn as a ball facing the camera (round cut,
+    // texture wrapped on its front half, shaded as a sphere), e.g. a boule.
+    // Rolling is a texture effect: the texture slides along dir (texture
+    // space, normalized) at speed (texture widths per second) while the plane
+    // doesn't turn. The texture must repeat (texture.repeat = true).
+    // Kept per plane for every renderer (a plane shown by two renderers rolls
+    // once), the offset integrated over time: changing the speed or the
+    // direction never makes it jump. Needs lighting on.
+    static void setSphere(std::shared_ptr<SSS::GL::PlaneBase> const& plane, bool sphere);
+    static bool getSphere(std::shared_ptr<SSS::GL::PlaneBase> const& plane);
+    static void setRoll(std::shared_ptr<SSS::GL::PlaneBase> const& plane, glm::vec2 dir, float speed);
+    // Current texture offset, in [0, 1)
+    static glm::vec2 getRollOffset(std::shared_ptr<SSS::GL::PlaneBase> const& plane);
+    // Back to no offset & no motion
+    static void resetRoll(std::shared_ptr<SSS::GL::PlaneBase> const& plane);
+
 private:
     struct ScrollLayer {
         std::vector<std::shared_ptr<SSS::GL::PlaneBase>> planes;
@@ -413,6 +429,8 @@ private:
         GLint mask_unit{ -1 };
         GLint _padding_shade[3]{};
         glm::vec4 overlay_rects[3]{};
+        // Sphere & rolling (see setSphere): texture offset, 1 when a sphere
+        glm::vec4 roll{ 0.f };
     };
     struct GPULight {
         glm::vec4 position_radius;
@@ -424,7 +442,7 @@ private:
         // Shadow map's z_near, z_far, and light size in uv * depth (x, y)
         glm::vec4 shadow_frustum;
     };
-    static_assert(sizeof(GPUInstance) == 192 && sizeof(GPULight) == 160);
+    static_assert(sizeof(GPUInstance) == 208 && sizeof(GPULight) == 160);
 
     // Instanced draw: instances [first, first + count) and their textures,
     // bound to units [0, textures.size())
