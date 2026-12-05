@@ -172,11 +172,18 @@ function ptq_throw_update (dt)
         end
     end
 
-    -- Debug / autotest: aiming forced ({ power =, angle = }), never released
-    if (t.forced ~= nil)
+    -- Debug / autotest: aiming forced ({ power =, angle =, [release = true] })
+    if (t.forced ~= nil and b ~= nil)
     then
         t.aiming = true
         t.power, t.angle = t.forced.power, t.forced.angle
+        if (t.forced.release)
+        then
+            t.forced = nil
+            t.aiming = false
+            thrown = b
+            ptq_throw_execute(b, t.angle, ptq_throw_speed(t.power, t.loft), t.loft, t.spin, true)
+        end
     end
 
     -- Preview: where it lands (alone on the court, no randomness)

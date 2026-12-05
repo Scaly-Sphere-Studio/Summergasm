@@ -278,15 +278,28 @@ then
     }
     ptq_require("throw")
     ptq_require("views")
+    ptq_require("rules")
+    ptq_require("ai")
+    ptq_require("hud")
+    ptq_require("game")
 
-    -- M1: one cochonnet on the court, a boule in the hand
     cochonnet = ptq_new_ball("cochonnet")
-    sim:place(cochonnet.id, 7, 0.15)
+    -- Free play (autotests of the physics & views): the cochonnet on the
+    -- court, a boule in the hand, R for another. Else a match.
     function ptq_next_boule ()
         ptq.current = ptq_new_ball("boule", 1, 1)
         return ptq.current
     end
-    ptq_next_boule()
+    local free = { m1 = true, m2 = true, m3 = true, m4 = true, solver = true }
+    ptq.free = petanque_autotest ~= nil and free[petanque_autotest] == true
+    if (ptq.free)
+    then
+        sim:place(cochonnet.id, 7, 0.15)
+        ptq_next_boule()
+    else
+        hint.alpha = 0
+        ptq_game_new()
+    end
 
     if (petanque_autotest ~= nil) then ptq_require("autotest") end
     print(filename, "init end")
@@ -303,18 +316,23 @@ then
 
     ptq_frame_camera()
 
-    -- Aiming, throw, steering, side view (lua/petanque/throw.lua). The
-    -- player throws the boule in the hand.
+    -- Time scale (autotests of whole matches)
+    local sdt = dt * (ptq_time_scale or 1)
+
+    -- Aiming, throw, steering, side view (lua/petanque/throw.lua). Free
+    -- play: the player throws the boule in the hand.
     local b = ptq.current
-    if (b ~= nil and sim:phase(b.id) == "hand" and not ptq.autopilot and ptq_throw.ready ~= b)
+    if (ptq.free and b ~= nil and sim:phase(b.id) == "hand" and not ptq.autopilot and ptq_throw.ready ~= b)
     then
         ptq_throw_ready(b)
     end
-    ptq_throw_update(dt)
+    if (G ~= nil) then ptq_game_input(ww, wh) end
+    local thrown = ptq_throw_update(sdt)
     ptq_side_layout(ww, wh)
+    if (G ~= nil) then ptq_game_update(sdt, thrown, ww, wh) end
 
     -- Physics & its events
-    sim:step(dt)
+    sim:step(sdt)
     for _, e in ipairs(sim:pollEvents()) do
         table.insert(ptq.events, e)
         ptq_view_event(e)
@@ -324,22 +342,24 @@ then
         end
     end
 
-    -- Dead boules fade out, then leave. M1: a dead cochonnet comes back.
+    -- Dead boules fade out, then leave (the match's rules skip them). Free
+    -- play: a dead cochonnet comes back (a match picks it up next mène).
     for _, ball in pairs(balls) do
         if (ball.fade <= 0 and ball ~= ptq.current)
         then
-            if (ball == cochonnet)
+            if (ball ~= cochonnet)
+            then
+                ptq_remove_ball(ball)
+            elseif (ptq.free)
             then
                 ball.fade = 1
                 sim:place(ball.id, 7, 0.15)
-            else
-                ptq_remove_ball(ball)
             end
         end
     end
 
-    -- Debug: R gives a new boule
-    if (window:keyIsPressed(GL.KEY_R) and (b == nil or sim:phase(b.id) ~= "hand"))
+    -- Debug (free play): R gives a new boule
+    if (ptq.free and window:keyIsPressed(GL.KEY_R) and (b == nil or sim:phase(b.id) ~= "hand"))
     then
         ptq_next_boule()
     end
@@ -353,9 +373,10 @@ then
         print("petanque: terrain " .. C.terrain_presets[ptq_preset_index].name)
     end
 
-    ptq_sync_balls(dt)
+    ptq_sync_balls(sdt)
     terrain:update()
-    ptq_view_update(dt, ww, wh)
+    ptq_view_update(sdt, ww, wh)
+    ptq_hud_update(G, dt, ww, wh)
 
     hint.translation = vec3.new(0, -wh / 2 + hint_h / 2 + 24, 0)
 

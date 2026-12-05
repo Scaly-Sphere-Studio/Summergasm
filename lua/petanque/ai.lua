@@ -1,0 +1,119 @@
+-- Pétanque AI: picks who throws, whether to point (get close to the
+-- cochonnet) or shoot (knock away the opponent's best boule), solves the
+-- throw with the sim's prediction, then adds noise by skill.
+-- Run in the scene's environment (ptq_require).
+
+local C = petanque_config
+
+local function gaussian (rng)
+    local u = math.max(rng(), 1e-7)
+    return math.sqrt(-2 * math.log(u)) * math.cos(2 * math.pi * rng())
+end
+
+local function skill () return C.ai.skills[C.ai.skill] or C.ai.skills.normal end
+
+-- Shoot or point? Returns "shoot" | "point" and the target boule (shoot)
+function ptq_ai_plan (G, team, rng)
+    local ranking = ptq_ranking(G)
+    local best = ptq_best_per_team(ranking)
+    local opp = best[ptq_other_team(team)]
+    local mine = best[team]
+    local left = ptq_boules_left(G, team)
+    local holds = opp ~= nil and (mine == nil or opp.dist < mine.dist)
+    if (holds and opp.dist < C.ai.shoot_under and (left >= 2 or opp.dist < C.ai.shoot_always_under)
+        and rng() < skill().shoot_bias)
+    then
+        return "shoot", opp.ball
+    end
+    return "point", nil
+end
+
+-- Player of the team throwing: the tireur shoots, the pointeur (then the
+-- milieu) points; whoever has boules left otherwise
+function ptq_ai_choose_player (G, team, plan)
+    local players = G.teams[team].players
+    local wanted = plan == "shoot" and { "tireur", "milieu", "pointeur" } or { "pointeur", "milieu", "tireur" }
+    for _, role in ipairs(wanted) do
+        for i, p in ipairs(players) do
+            if (p.role == role and p.boules_left > 0) then return i end
+        end
+    end
+    for i, p in ipairs(players) do
+        if (p.boules_left > 0) then return i end
+    end
+    return nil
+end
+
+-- Throw toward a court point: angle, speed, loft (index); mode "full" to
+-- stop there, "flight" to land there. Avoids throws dying on a border.
+local function solve (x, y, loft, mode, mods)
+    local ox, oy, oz = ptq_throw_origin(loft)
+    local angle = math.deg(math.atan(y - oy, x - ox))
+    local dist = math.sqrt((x - ox) ^ 2 + (y - oy) ^ 2)
+    local la = C.lofts[loft].angle
+    -- No faster than the player can throw
+    local speed = math.min(sim:solveSpeed(ox, oy, oz, angle, la, dist, mods, mode), C.lofts[loft].max_speed)
+    local _, _, _, _, _, out = sim:predict(ox, oy, oz, angle, speed, la, 0, mods, "full")
+    return angle, speed, out
+end
+
+-- The whole decision: { plan, player, angle, speed, loft }
+function ptq_ai_decide (G, team, rng, mods)
+    local plan, target = ptq_ai_plan(G, team, rng)
+    local player = ptq_ai_choose_player(G, team, plan)
+    local cx, cy = sim:getBall(cochonnet.id)
+    local angle, speed, loft, out
+    if (plan == "shoot")
+    then
+        -- Carreau: land right on the boule (plombée)
+        local tx, ty = sim:getBall(target.id)
+        loft = 3
+        angle, speed, out = solve(tx, ty, loft, "flight", mods)
+    else
+        -- Point: stop just short of the cochonnet. Sandy line: plombée,
+        -- else demi-portée (sometimes roulette when the line is clear)
+        local ox, oy = C.circle_x, C.circle_y
+        local dx, dy = cx - ox, cy - oy
+        local d = math.sqrt(dx * dx + dy * dy)
+        local short = C.ai.point_short
+        local tx, ty = cx - dx / d * short, cy - dy / d * short
+        local sand = 0
+        for k = 1, 8 do
+            local u = k / 9
+            if (terrain:dominant(ox + dx * u, oy + dy * u) == TerrainMap.SAND) then sand = sand + 1 end
+        end
+        loft = sand >= 2 and 3 or (rng() < 0.2 and 1 or 2)
+        angle, speed, out = solve(tx, ty, loft, "full", mods)
+        if (out) then loft = 3 angle, speed = solve(tx, ty, loft, "full", mods) end
+    end
+    -- Skill: noise on the angle & the speed
+    local s = skill()
+    angle = angle + gaussian(rng) * s.angle_sigma
+    speed = speed * (1 + gaussian(rng) * s.speed_sigma)
+    return { plan = plan, player = player, angle = angle, speed = speed, loft = loft }
+end
+
+-- Cochonnet throw: a random distance in the valid range
+function ptq_ai_cochonnet (rng)
+    local R = C.rules
+    local d = ptq_lerp(R.cochonnet_min + 0.4, R.cochonnet_max - 0.6, rng())
+    local y = (rng() - 0.5) * (L > 0 and W * 0.4 or 1)
+    local loft = 2
+    local ox, oy, oz = ptq_throw_origin(loft)
+    local tx = C.circle_x + math.sqrt(math.max(d * d - y * y, 0))
+    local angle = math.deg(math.atan(y - oy, tx - ox))
+    local speed = sim:solveSpeed(ox, oy, oz, angle, C.lofts[loft].angle, math.sqrt((tx - ox) ^ 2 + (y - oy) ^ 2), nil, "full", "cochonnet")
+    local s = skill()
+    return angle + gaussian(rng) * s.angle_sigma, speed * (1 + gaussian(rng) * s.speed_sigma * 0.5), loft
+end
+
+-- Does the AI contest? (inside the window when the chance is worth it, the
+-- long shot only when the mène's points are big & it's the end)
+function ptq_ai_wants_contest (G, situation, at_end, rng)
+    local p, kind = ptq_contest_chance(G, situation.team, situation.gap)
+    if (p == nil) then return false end
+    if (kind == "window") then return p >= C.ai.contest_min_chance end
+    if (not at_end) then return false end
+    local _, points = ptq_score_mene(G)
+    return points >= 2 and rng() < 0.5
+end

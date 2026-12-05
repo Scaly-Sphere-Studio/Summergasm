@@ -1,0 +1,204 @@
+-- Pétanque rules, as functions of the match state (no rendering, no input).
+-- Run in the scene's environment (ptq_require).
+--
+-- Match state G (see game.lua): G.teams[1|2].players[i] = { name, role,
+-- perks = { "charisme", ... }, boules_left }, G.boules = { ball, ... } (the
+-- boules thrown this mène, ball.team set), cochonnet, G.override (a won
+-- contest: { ball = id, over = id }), G.last_team (threw last), G.tie_team.
+
+local C = petanque_config
+
+-- Boules on the court (not dead) with their gap to the cochonnet, nearest
+-- first. A won contest puts its ball just ahead of the one it beat.
+function ptq_ranking (G)
+    local list = {}
+    local cphase = sim:phase(cochonnet.id)
+    if (cphase == "dead" or cphase == "hand" or cphase == "none") then return list end
+    for _, b in ipairs(G.boules) do
+        local phase = sim:phase(b.id)
+        if (phase ~= "dead" and phase ~= "hand" and phase ~= "none")
+        then
+            table.insert(list, { ball = b, team = b.team, dist = sim:distance(b.id, cochonnet.id) })
+        end
+    end
+    local o = G.override
+    if (o ~= nil)
+    then
+        local over_dist
+        for _, e in ipairs(list) do if (e.ball.id == o.over) then over_dist = e.dist end end
+        for _, e in ipairs(list) do
+            -- Ahead by more than a tie
+            if (e.ball.id == o.ball and over_dist ~= nil) then e.dist = over_dist - 2 * C.rules.tie_eps end
+        end
+    end
+    table.sort(list, function (a, b) return a.dist < b.dist end)
+    return list
+end
+
+-- Each team's nearest entry of the ranking (nil if none on the court)
+function ptq_best_per_team (ranking)
+    local best = {}
+    for _, e in ipairs(ranking) do
+        if (best[e.team] == nil) then best[e.team] = e end
+    end
+    return best
+end
+
+function ptq_other_team (team) return 3 - team end
+
+function ptq_boules_left (G, team)
+    local n = 0
+    for _, p in ipairs(G.teams[team].players) do n = n + p.boules_left end
+    return n
+end
+
+function ptq_team_has_perk (G, team, perk)
+    for _, p in ipairs(G.teams[team].players) do
+        for _, k in ipairs(p.perks or {}) do
+            if (k == perk) then return true end
+        end
+    end
+    return false
+end
+
+-- Team holding the point: its boule is the nearest. nil if no boule is on
+-- the court; "tie" if both teams' nearest are equidistant.
+function ptq_who_holds_point (G)
+    local best = ptq_best_per_team(ptq_ranking(G))
+    local a, b = best[1], best[2]
+    if (a == nil and b == nil) then return nil end
+    if (a == nil) then return 2 end
+    if (b == nil) then return 1 end
+    if (math.abs(a.dist - b.dist) < C.rules.tie_eps) then return "tie" end
+    return a.dist < b.dist and 1 or 2
+end
+
+-- Team throwing next, nil when no boule is left (mène over):
+-- - a team out of boules: the other throws the rest
+-- - the team NOT holding the point throws (until it takes it back)
+-- - tie: the team that threw last throws again, then they alternate
+-- - no boule on the court: the team that didn't throw last
+function ptq_next_team (G)
+    local left = { ptq_boules_left(G, 1), ptq_boules_left(G, 2) }
+    if (left[1] == 0 and left[2] == 0) then return nil end
+    if (left[1] == 0) then return 2 end
+    if (left[2] == 0) then return 1 end
+    local holder = ptq_who_holds_point(G)
+    if (holder == nil)
+    then
+        if (G.last_team == nil) then return G.coch_team end
+        return ptq_other_team(G.last_team)
+    end
+    if (holder == "tie")
+    then
+        -- First tie: whoever threw last again; still tied after it: alternate
+        if (G.tie_team == nil)
+        then
+            G.tie_team = G.last_team
+            return G.last_team
+        end
+        return ptq_other_team(G.last_team)
+    end
+    G.tie_team = nil
+    return ptq_other_team(holder)
+end
+
+-- Is the cochonnet's spot valid (alive, in range of the circle)?
+function ptq_cochonnet_valid ()
+    local x, y, z, _, _, _, phase = sim:getBall(cochonnet.id)
+    if (x == nil or phase == "dead" or phase == "hand") then return false, "hors jeu" end
+    local d = math.sqrt((x - C.circle_x) ^ 2 + (y - C.circle_y) ^ 2)
+    if (d < C.rules.cochonnet_min) then return false, "trop court" end
+    if (d > C.rules.cochonnet_max) then return false, "trop long" end
+    return true
+end
+
+-- Points of the mène: team, points (team nil: nobody scores).
+-- Only the team holding the point scores: one point per boule nearer than
+-- the other team's best. All boules thrown & stopped.
+function ptq_score_mene (G)
+    local ranking = ptq_ranking(G)
+    local best = ptq_best_per_team(ranking)
+    if (best[1] == nil and best[2] == nil) then return nil, 0 end
+    local winner
+    if (best[1] == nil) then winner = 2
+    elseif (best[2] == nil) then winner = 1
+    elseif (math.abs(best[1].dist - best[2].dist) < C.rules.tie_eps) then return nil, 0
+    else winner = best[1].dist < best[2].dist and 1 or 2 end
+    local limit = best[ptq_other_team(winner)] and best[ptq_other_team(winner)].dist or math.huge
+    local points = 0
+    for _, e in ipairs(ranking) do
+        if (e.team == winner and e.dist < limit) then points = points + 1 end
+    end
+    return winner, points
+end
+
+-- Dead cochonnet: void mène if both teams still have boules (or neither),
+-- else the team with boules left scores one point per boule
+function ptq_score_dead_cochonnet (G)
+    local left = { ptq_boules_left(G, 1), ptq_boules_left(G, 2) }
+    if (left[1] > 0 and left[2] == 0) then return 1, left[1] end
+    if (left[2] > 0 and left[1] == 0) then return 2, left[2] end
+    return nil, 0
+end
+
+function ptq_is_match_over (G)
+    for team = 1, 2 do
+        if (G.scores[team] >= C.rules.target_score) then return team end
+    end
+    return nil
+end
+
+-- Contest: chance (0-1) of the trailing team to win it, given the gap
+-- between both teams' nearest boules. Inside the window: weighted roll
+-- (unlimited), outside: the once-per-game long shot (nil if spent).
+-- Returns chance, kind ("window" | "longshot")
+function ptq_contest_chance (G, team, gap)
+    local R = C.rules
+    local charisme = ptq_team_has_perk(G, team, "charisme")
+    local window = charisme and R.contest_window_charisme or R.contest_window
+    if (gap < window)
+    then
+        local p = 0.5 * (1 - gap / window)
+        if (charisme) then p = math.min(p * R.charisme_mult, R.contest_p_cap) end
+        return p, "window"
+    end
+    if ((G.longshots_used[team] or 0) < R.longshot_per_game)
+    then
+        return charisme and R.longshot_p_charisme or R.longshot_p, "longshot"
+    end
+    return nil
+end
+
+-- Who may contest now: the team not holding the point, with the two
+-- contested boules & their gap. nil if there's nothing to contest.
+function ptq_contest_situation (G)
+    local best = ptq_best_per_team(ptq_ranking(G))
+    if (best[1] == nil or best[2] == nil) then return nil end
+    local leader = best[1].dist <= best[2].dist and 1 or 2
+    local trailer = ptq_other_team(leader)
+    return {
+        team = trailer,
+        ball = best[trailer].ball,
+        over = best[leader].ball,
+        gap = best[trailer].dist - best[leader].dist,
+        dist = { best[1].dist, best[2].dist },
+    }
+end
+
+-- Rolls a contest (rng: a function returning 0-1). Spends the long shot.
+-- Returns won, chance, kind.
+function ptq_resolve_contest (G, situation, rng)
+    local p, kind = ptq_contest_chance(G, situation.team, situation.gap)
+    if (p == nil) then return false, 0, nil end
+    if (kind == "longshot")
+    then
+        G.longshots_used[situation.team] = (G.longshots_used[situation.team] or 0) + 1
+    end
+    local won = rng() < p
+    if (won)
+    then
+        G.override = { ball = situation.ball.id, over = situation.over.id }
+    end
+    return won, p, kind
+end

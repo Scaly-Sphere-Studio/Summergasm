@@ -284,6 +284,167 @@ function tests.m4 ()
     log("done")
 end
 
+-- M5: rules on scripted layouts (cochonnet at (6, 0))
+function tests.m5_rules ()
+    local C = petanque_config
+    ptq.autopilot = true
+    wait(0.3)
+    G.state = "test"    -- the match waits
+    terrain:fill(TerrainMap.DIRT)
+    local rb, rc = petanque_config.sim.boule_radius, petanque_config.sim.cochonnet_radius
+    local function set_left (a, b)
+        for i, p in ipairs(G.teams[1].players) do p.boules_left = i <= a and 1 or 0 end
+        for i, p in ipairs(G.teams[2].players) do p.boules_left = i <= b and 1 or 0 end
+    end
+    -- spec: { { team, gap to the cochonnet, angle (degrees) }, ... }
+    local function layout (spec)
+        for _, b in ipairs(G.boules) do if (balls[b.id] ~= nil) then ptq_remove_ball(b) end end
+        G.boules = {}
+        G.override = nil
+        sim:place(cochonnet.id, 6, 0)
+        for _, e in ipairs(spec) do
+            local b = ptq_new_ball("boule", e[1], 1)
+            local d = e[2] + rb + rc
+            local a = math.rad(e[3] or (#G.boules * 47))
+            sim:place(b.id, 6 + d * math.cos(a), d * math.sin(a))
+            table.insert(G.boules, b)
+        end
+    end
+    set_left(3, 3)
+    layout({ { 1, 0.10, 180 }, { 2, 0.30, 90 } })
+    G.last_team, G.tie_team = 2, nil
+    check(ptq_who_holds_point(G) == 1, "A holds the point (0.10 vs 0.30)")
+    check(ptq_next_team(G) == 2, "the team without the point throws (B)")
+    G.last_team = 2
+    check(ptq_next_team(G) == 2, "B keeps throwing until it takes the point back")
+    set_left(3, 0)
+    check(ptq_next_team(G) == 1, "B out of boules: A throws the rest")
+    set_left(0, 0)
+    check(ptq_next_team(G) == nil, "no boule left: mène over")
+    set_left(3, 3)
+    layout({ { 1, 0.20, 180 }, { 2, 0.20, 90 } })
+    G.last_team, G.tie_team = 1, nil
+    check(ptq_who_holds_point(G) == "tie", "equidistant: tie")
+    check(ptq_next_team(G) == 1, "tie: the team that threw last throws again")
+    G.last_team = 1
+    check(ptq_next_team(G) == 2, "still tied: the other team (alternate)")
+    layout({})
+    G.last_team, G.tie_team = 1, nil
+    check(ptq_next_team(G) == 2, "no boule on the court: the team that didn't throw last")
+    layout({ { 1, 0.10, 180 }, { 1, 0.18, 120 }, { 1, 0.40, 60 }, { 2, 0.25, 0 }, { 2, 0.50, 240 } })
+    local team, pts = ptq_score_mene(G)
+    log("score example: team %s, %d points", tostring(team), pts)
+    check(team == 1 and pts == 2, "A at 10, 18, 40 cm vs B's best 25 cm: A scores 2")
+    shot("m5_layout_score")
+    layout({ { 1, 0.10, 180 }, { 2, 0.05, 0 }, { 2, 0.30, 90 } })
+    team, pts = ptq_score_mene(G)
+    check(team == 2 and pts == 1, "B nearest with one boule: B scores 1")
+    set_left(2, 1)
+    check(ptq_score_dead_cochonnet(G) == nil, "dead cochonnet, both teams with boules: void")
+    set_left(2, 0)
+    team, pts = ptq_score_dead_cochonnet(G)
+    check(team == 1 and pts == 2, "dead cochonnet, only A with 2 boules: A scores 2")
+    -- Contests
+    for _, p in ipairs(G.teams[1].players) do p.perks = {} end
+    G.teams[2].players[3].perks = { "charisme" }
+    G.longshots_used = { 0, 0 }
+    local p, kind = ptq_contest_chance(G, 1, 0.01)
+    check(kind == "window" and math.abs(p - 1 / 3) < 1e-6, string.format("gap 1 cm, no Charisme: %.1f%% (33.3%%)", p * 100))
+    p, kind = ptq_contest_chance(G, 2, 0.01)
+    check(kind == "window" and math.abs(p - 0.675) < 1e-6, string.format("gap 1 cm, Charisme: %.1f%% (67.5%%)", p * 100))
+    p, kind = ptq_contest_chance(G, 2, 0.08)
+    check(kind == "window", "Charisme widens the window to 10 cm (gap 8 cm)")
+    p, kind = ptq_contest_chance(G, 1, 0.05)
+    check(kind == "longshot" and p == 0.01, "outside the window: long shot 1%")
+    p, kind = ptq_contest_chance(G, 2, 0.15)
+    check(kind == "longshot" and p == 0.02, "long shot with Charisme: 2%")
+    layout({ { 1, 0.10, 180 }, { 2, 0.25, 0 } })
+    local sit = ptq_contest_situation(G)
+    local won = ptq_resolve_contest(G, sit, function () return 0.5 end)
+    check(not won and G.longshots_used[2] == 1, "long shot tried & lost (roll 0.5 vs 2%), spent")
+    check(ptq_contest_chance(G, 2, 0.15) == nil, "long shot: once per game")
+    layout({ { 1, 0.10, 180 }, { 2, 0.12, 0 } })
+    sit = ptq_contest_situation(G)
+    won = ptq_resolve_contest(G, sit, function () return 0.01 end)
+    check(won and ptq_who_holds_point(G) == 2, "contest won: the point changes side")
+    team, pts = ptq_score_mene(G)
+    check(team == 2 and pts == 1, "won contest counts in the score")
+    G.scores = { 13, 5 }
+    check(ptq_is_match_over(G) == 1, "13 points: match over")
+    G.scores = { 12, 12 }
+    check(ptq_is_match_over(G) == nil, "12 - 12: match goes on")
+    log("done")
+end
+
+-- M5: a whole match, AI against AI, fast
+function tests.m5_match ()
+    ptq.autopilot = true
+    ptq_time_scale = 6
+    math.randomseed(42)
+    sim:seed(42)
+    ptq_game_new({ ai_vs_ai = true })
+    local t0 = elapsed
+    local shot_hud = false
+    while (G.state ~= "match_end" and elapsed - t0 < 900) do
+        if (not shot_hud and G.state == "aim" and G.mene == 2) then shot_hud = true shot("m5_match_hud") end
+        coroutine.yield()
+    end
+    log("match: %s after %.0f s, %d mènes, score %d - %d", G.state, elapsed - t0, G.mene, G.scores[1], G.scores[2])
+    check(G.state == "match_end" and math.max(G.scores[1], G.scores[2]) >= 13, "match ends when a team reaches 13")
+    wait(0.5)
+    shot("m5_match_end")
+    log("done")
+end
+
+-- M5: the player's turns (forced aims): cochonnet, a boule, thrower
+-- choice, measure on demand
+function tests.m5_human ()
+    local C = petanque_config
+    math.randomseed(7)
+    ptq_game_new({ starting_team = 1 })
+    local function until_state (name, timeout)
+        local t = elapsed + (timeout or 30)
+        while (G.state ~= name and elapsed < t) do coroutine.yield() end
+        return G.state == name
+    end
+    check(until_state("coch_aim"), "mène starts with the cochonnet throw")
+    wait(0.3)
+    check(ptq_throw.ready == cochonnet, "the player throws the cochonnet")
+    ptq_throw.loft = 2
+    local ox, oy, oz = ptq_throw_origin(2)
+    local speed = sim:solveSpeed(ox, oy, oz, 0, C.lofts[2].angle, 6.5, nil, "full", "cochonnet")
+    -- power for that speed
+    local T = C.throw
+    local power = ((speed - T.min_speed) / (C.lofts[2].max_speed - T.min_speed)) ^ (1 / T.curve)
+    ptq_throw.forced = { power = power, angle = 0, release = true }
+    check(until_state("aim", 20), "cochonnet valid, first boule's turn")
+    check(G.thrower.team == 1 and ptq_throw.ready == G.ball, "the player's team throws the first boule")
+    local before = G.thrower.player
+    -- Tab: next player with boules
+    G.selected[1] = nil
+    local players = G.teams[1].players
+    local next_p = before % 3 + 1
+    G.thrower.player = next_p
+    G.selected[1] = next_p
+    check(G.thrower.player ~= before, "thrower changed")
+    wait(0.3)
+    shot("m5_human_aim")
+    ptq_throw.loft = 1
+    ptq_throw.forced = { power = 0.45, angle = 0, release = true }
+    wait(0.2)
+    check(players[next_p].boules_left == 1, "the chosen player spent a boule")
+    check(until_state("choose", 20) or G.state == "aim", "turn passes after the throw settles")
+    local t_end = elapsed + 60
+    while (G.state ~= "aim" or G.thrower.team ~= 1) do
+        if (elapsed > t_end) then break end
+        coroutine.yield()
+    end
+    log("state %s, thrower team %s, throws %d", G.state, G.thrower and tostring(G.thrower.team) or "?", G.throws)
+    check(G.throws >= 2, "the AI played in between")
+    shot("m5_human_second")
+    log("done")
+end
+
 co = coroutine.create(tests[test] or function () log("unknown test %s", tostring(test)) end)
 
 function petanque_autotest_step (dt)

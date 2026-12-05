@@ -103,6 +103,68 @@ petanque_config = {
         margin = 0.03,
     },
 
+    -- Rules (distances in meters)
+    rules = {
+        target_score = 13,          -- the match ends when a team reaches it
+        cochonnet_min = 4.5,        -- cochonnet's distance from the circle
+        cochonnet_max = 8.3,
+        cochonnet_tries = 3,        -- failed throws before the other team throws it
+        tie_eps = 0.001,            -- equidistant boules
+        measure_threshold = 0.03,   -- closer than this: measured after the throw
+        measure_time = 2.6,         -- seconds
+        -- Contest (trailing team): weighted roll inside the window, chance
+        -- 0.5 * (1 - gap / window), times charisme_mult with Charisme (capped);
+        -- outside it, the once-per-game long shot
+        contest_window = 0.03,
+        contest_window_charisme = 0.10,
+        charisme_mult = 1.5,
+        contest_p_cap = 0.75,
+        longshot_p = 0.01,
+        longshot_p_charisme = 0.02,
+        longshot_per_game = 1,
+    },
+    -- Terrain of each mène: "random" (a preset at random) or "keep"
+    terrain_per_mene = "random",
+
+    -- Teams: 1 is the player's, 2 the AI's. Roles: pointeur (points),
+    -- milieu, tireur (shoots). Perks: see perks below.
+    teams = {
+        { name = "Équipe Soleil", players = {
+            { name = "Tom",     role = "pointeur", portrait = "char/char1.png", perks = {} },
+            { name = "Camille", role = "milieu",   portrait = "char/char5.png", perks = { "charisme" } },
+            { name = "Léa",     role = "tireur",   portrait = "char/char4.png", perks = {} },
+        } },
+        { name = "Équipe Mistral", players = {
+            { name = "Dédé", role = "pointeur", perks = {} },
+            { name = "Mimi", role = "milieu",   perks = {} },
+            { name = "Jojo", role = "tireur",   perks = { "charisme" } },
+        } },
+    },
+    -- Player perks: passive, always on
+    perks = {
+        charisme = { label = "Charisme", desc = "Contestations plus larges (10 cm) et plus sûres" },
+        chanceux = { label = "Chanceux", desc = "Gagne toujours le tirage au sort" },
+        poissard = { label = "Poissard", desc = "Perd toujours le tirage au sort" },
+    },
+    -- Power-ups (one per player's set of boules), see M6
+    powerups = {},
+
+    -- AI
+    ai = {
+        skill = "normal",
+        skills = {
+            easy   = { angle_sigma = 2.5, speed_sigma = 0.08, shoot_bias = 0.2 },
+            normal = { angle_sigma = 1.2, speed_sigma = 0.04, shoot_bias = 0.5 },
+            hard   = { angle_sigma = 0.5, speed_sigma = 0.02, shoot_bias = 0.8 },
+        },
+        shoot_under = 0.25,         -- shoots when the opponent's point is closer...
+        shoot_always_under = 0.12,  -- ...even its last boule under this
+        point_short = 0.15,         -- aims this short of the cochonnet
+        contest_min_chance = 0.1,
+        think_min = 0.6,            -- seconds before throwing
+        think_max = 1.2,
+    },
+
     -- Cochonnet view: round inset (top right) growing over the window
     -- when the thrown ball lands, the camera closing in as it nears the
     -- cochonnet. Distances in meters, times in seconds.
@@ -124,6 +186,7 @@ petanque_config = {
     -- Look
     colors = {
         team = { 0x9fb3c8, 0xc9a477 },     -- boules of team 1 & 2
+        team_hud = { 0x8fd0ff, 0xffb86b },
         team_line = { 0x2c3440, 0x4a3018 },
         cochonnet = 0xd9822b,
         cochonnet_line = 0x8a4a16,
