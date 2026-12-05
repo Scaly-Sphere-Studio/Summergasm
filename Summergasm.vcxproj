@@ -49,6 +49,7 @@
     <ClCompile Include="src\CameraLens.cpp" />
     <ClCompile Include="src\Painter.cpp" />
     <ClCompile Include="src\MaterialTexture.cpp" />
+    <ClCompile Include="src\SubScene.cpp" />
     <ClCompile Include="src\MaterialEditorHost.cpp" />
     <ClCompile Include="src\MapContent.cpp" />
     <ClCompile Include="src\MapOverlay.cpp" />
@@ -75,6 +76,7 @@
     <ClInclude Include="inc\CameraLens.hpp" />
     <ClInclude Include="inc\Painter.hpp" />
     <ClInclude Include="inc\MaterialTexture.hpp" />
+    <ClInclude Include="inc\SubScene.hpp" />
     <ClInclude Include="inc\GLStateGuard.hpp" />
     <ClInclude Include="inc\MaterialEditorHost.hpp" />
     <ClInclude Include="inc\MapContent.hpp" />

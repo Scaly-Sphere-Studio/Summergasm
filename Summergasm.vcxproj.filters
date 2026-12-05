@@ -70,6 +70,9 @@
     <ClCompile Include="src\MaterialTexture.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="src\SubScene.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="src\MaterialEditorHost.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -163,6 +166,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="inc\MaterialTexture.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="inc\SubScene.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="inc\GLStateGuard.hpp">

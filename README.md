@@ -269,6 +269,22 @@ A material drawn into a texture each frame, to show on a plane (see [inc/Materia
 | `:reload` | | Compile again, `false` on errors |
 | `.ready`, `.errors` | *read-only* | A version is drawable, errors of the last compile |
 
+### `SubScene`
+
+A scene drawn into a texture instead of the window, to show inside other scenes, clipped by a mask (see [inc/SubScene.hpp](inc/SubScene.hpp)). Its renderers are added to it instead of to the window. Lit `SceneRenderer`s are drawn with the subscene's aspect ratio; plain `GL.PlaneRenderer`s keep the window's. [kettle.lua](resources/lua/kettle.lua) is one: standalone it fills the window, a host scene shows it with `scenes.kettle.kettle_set_embedded(true)` and `scenes.kettle.kettle_view.texture` (see the top of the script).
+
+| Member | Arguments | Description |
+|---|---|---|
+| `SubScene.new` | `width, height` | Pixels of the target |
+| `.texture` | *read-only* | The masked result, e.g. `GL.Plane.new(sub.texture)`. Kept when resized |
+| `:resize` | `width, height` | New size, the planes showing it follow |
+| `.width`, `.height` | *read-only* | |
+| `:addRenderer` / `:removeRenderer` / `:clearRenderers` | `renderer` | Renderers drawn into it, in order |
+| `:setMask` | `[texture \| path]` | Stretched over the target: white & opaque shows, black or transparent hides. `nil`: no mask |
+| `.mask_invert` | bool | Shows what the mask hides |
+| `:setClearColor` | `r, g, b, [a = 1]` | Cleared to before drawing, transparent by default |
+| `:render` | | Draws the renderers & applies the mask. Every frame, from the scene's script |
+
 ### Game state (`game`)
 
 Values kept for the whole game and saved with it: strings, integers or booleans.

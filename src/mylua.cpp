@@ -8,6 +8,7 @@
 #include "Transition.hpp"
 #include "Painter.hpp"
 #include "MaterialTexture.hpp"
+#include "SubScene.hpp"
 #include "CameraLens.hpp"
 #include "MaterialEditorHost.hpp"
 #include "renpy/RenpyParser.h"
@@ -1583,6 +1584,40 @@ bool setup_lua()
     material_texture["render"] = &MaterialTexture::render;
     material_texture["ready"] = sol::readonly_property(&MaterialTexture::isReady);
     material_texture["errors"] = sol::readonly_property(&MaterialTexture::getErrors);
+
+    // Scene drawn into a texture, clipped by a mask, see SubScene.hpp
+    // SubScene.new(width, height): pixels of the target
+    auto subscene = lua.new_usertype<SubScene>("SubScene", sol::factories(
+        [](int width, int height) { return SubScene::create(width, height); }));
+    // The masked result: GL.Plane.new(subscene.texture), kept when resized
+    subscene["texture"] = sol::readonly_property(&SubScene::getTexture);
+    subscene["resize"] = &SubScene::resize;
+    subscene["width"] = sol::readonly_property(&SubScene::getWidth);
+    subscene["height"] = sol::readonly_property(&SubScene::getHeight);
+    // Renderers drawn into it (instead of the window), in order
+    subscene["addRenderer"] = [](SubScene& s, GL::RendererBase* renderer) {
+        if (renderer) s.addRenderer(renderer->getSharedBase());
+    };
+    subscene["removeRenderer"] = [](SubScene& s, GL::RendererBase* renderer) {
+        if (renderer) s.removeRenderer(renderer->getSharedBase());
+    };
+    subscene["clearRenderers"] = &SubScene::clearRenderers;
+    // setMask([texture | path]): white & opaque shows, black / transparent hides. nil: none
+    subscene["setMask"] = [](SubScene& s, sol::object const& mask) {
+        if (mask.is<GL::Texture*>() && mask.as<GL::Texture*>())
+            s.setMask(GL::Texture::get(mask.as<GL::Texture*>()));
+        else if (mask.is<std::string>())
+            s.setMask(GL::Texture::create(mask.as<std::string>()));
+        else
+            s.setMask(nullptr);
+    };
+    subscene["mask"] = sol::readonly_property(&SubScene::getMask);
+    subscene["mask_invert"] = &SubScene::mask_invert;
+    // Color the target is cleared to (straight alpha, vec4 x y z w): transparent by default
+    subscene["setClearColor"] = [](SubScene& s, float r, float gr, float b, sol::optional<float> a) {
+        s.clear_color = glm::vec4(r, gr, b, a.value_or(1.f));
+    };
+    subscene["render"] = &SubScene::render;
 
     // City map over the scene (M key), see MapOverlay.hpp
     sol::table map_overlay = lua.create_named_table("map_overlay");
