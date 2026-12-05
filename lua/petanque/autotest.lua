@@ -382,7 +382,7 @@ function tests.m5_match ()
     ptq_time_scale = 6
     math.randomseed(42)
     sim:seed(42)
-    ptq_game_new({ ai_vs_ai = true })
+    ptq_game_new({ ai_vs_ai = true, skip_intro = true })
     local t0 = elapsed
     local shot_hud = false
     while (G.state ~= "match_end" and elapsed - t0 < 900) do
@@ -401,7 +401,7 @@ end
 function tests.m5_human ()
     local C = petanque_config
     math.randomseed(7)
-    ptq_game_new({ starting_team = 1 })
+    ptq_game_new({ starting_team = 1, skip_intro = true })
     local function until_state (name, timeout)
         local t = elapsed + (timeout or 30)
         while (G.state ~= name and elapsed < t) do coroutine.yield() end
@@ -442,6 +442,76 @@ function tests.m5_human ()
     log("state %s, thrower team %s, throws %d", G.state, G.thrower and tostring(G.thrower.team) or "?", G.throws)
     check(G.throws >= 2, "the AI played in between")
     shot("m5_human_second")
+    log("done")
+end
+
+-- M5b: intro (heads, arc, plasma), coin toss & its perks
+function tests.m5b ()
+    local C = petanque_config
+    -- Toss odds by perks (100 tosses each, alternating calls)
+    local function set_perks (p1, p2)
+        for team, perks in ipairs({ p1, p2 }) do
+            for i, p in ipairs(G.teams[team].players) do p.perks = (i == 3) and perks or {} end
+        end
+    end
+    local function wins_of_1 ()
+        local n = 0
+        for k = 1, 100 do
+            local w = ptq_coin_toss(G, k % 2 == 0 and "pile" or "face", math.random)
+            if (w == 1) then n = n + 1 end
+        end
+        return n
+    end
+    math.randomseed(3)
+    set_perks({ "chanceux" }, {})
+    check(wins_of_1() == 100, "Chanceux (team 1): always wins the toss")
+    set_perks({ "poissard" }, {})
+    check(wins_of_1() == 0, "Poissard (team 1): always loses the toss")
+    set_perks({}, { "chanceux" })
+    check(wins_of_1() == 0, "Chanceux (team 2): team 1 always loses")
+    set_perks({ "chanceux" }, { "poissard" })
+    check(wins_of_1() == 100, "Chanceux vs Poissard agree: forced")
+    set_perks({ "chanceux" }, { "chanceux" })
+    local n = wins_of_1()
+    log("both Chanceux: team 1 won %d / 100", n)
+    check(n > 30 and n < 70, "both Chanceux cancel out: about 50/50")
+    set_perks({ "poissard" }, { "poissard" })
+    n = wins_of_1()
+    log("both Poissard: team 1 won %d / 100", n)
+    check(n > 30 and n < 70, "both Poissard cancel out: about 50/50")
+    set_perks({}, {})
+    n = wins_of_1()
+    check(n > 30 and n < 70, "no perk: fair")
+    local w, side = ptq_coin_toss(G, "pile", function () return 0.1 end)
+    check(w == 1 and side == "pile", "the caller wins when the coin shows its call")
+
+    -- The show, then the toss (forced call), Léa Chanceux in the player's team
+    ptq_game_new({})
+    G.teams[1].players[3].perks = { "chanceux" }
+    G.teams[2].players[1].perks = {}
+    check(G.state == "intro", "a new match starts with the intro")
+    wait(1.4)
+    shot("m5b_heads")
+    wait(1.6)
+    shot("m5b_arc_plasma")
+    while (G.state == "intro" and not (ptq_intro_active() and C.intro.end_at < 0)) do
+        if (G.timer > C.intro.end_at + 0.2) then break end
+        coroutine.yield()
+    end
+    ptq_intro_forced_call = "pile"
+    wait(0.8)
+    shot("m5b_flip")
+    local t = elapsed + 10
+    while (G.state == "intro" and elapsed < t) do coroutine.yield() end
+    ptq_intro_forced_call = nil
+    log("toss done: starting team %d, state %s", G.starting_team or -1, G.state)
+    check(G.starting_team == 1, "Chanceux team wins the toss")
+    t = elapsed + 5
+    while (G.state ~= "coch_aim" and elapsed < t) do coroutine.yield() end
+    check(G.state == "coch_aim" and G.coch_team == 1, "the toss winner throws the cochonnet")
+    -- Skip: a new match, Space at once
+    ptq_game_new({})
+    wait(0.5)
     log("done")
 end
 

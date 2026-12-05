@@ -27,11 +27,14 @@ local function copy_team (t, human)
     return team
 end
 
--- New match. opts: { ai_vs_ai = bool, starting_team = 1 | 2 }
+-- New match. opts: { ai_vs_ai = bool, starting_team = 1 | 2 (no toss),
+-- skip_intro = bool }
 function ptq_game_new (opts)
     opts = opts or {}
+    if (ptq_intro_stop ~= nil) then ptq_intro_stop() end
+    local intro = C.intro.enabled and not opts.skip_intro and opts.starting_team == nil
     G = {
-        state = "mene_start", timer = 0, mene = 0, scores = { 0, 0 },
+        state = intro and "intro" or "mene_start", timer = 0, mene = 0, scores = { 0, 0 },
         starting_team = opts.starting_team or 1,
         teams = { copy_team(C.teams[1], not opts.ai_vs_ai), copy_team(C.teams[2], false) },
         boules = {}, last_team = nil, tie_team = nil, override = nil,
@@ -159,7 +162,13 @@ function ptq_game_update (dt, thrown, ww, wh)
     local first = not G.entered
     G.entered = true
 
-    if (st == "mene_start")
+    if (st == "intro")
+    then
+        -- Heads, arc & plasma ball, then the coin toss (intro.lua)
+        if (first) then ptq_intro_start(G) end
+        if (ptq_intro_update(G, dt, ww, wh)) then enter("mene_start") end
+
+    elseif (st == "mene_start")
     then
         setup_mene()
         enter("coch_aim")
@@ -473,7 +482,7 @@ function ptq_game_update (dt, thrown, ww, wh)
         if (window:keyIsPressed(GL.KEY_ENTER))
         then
             ptq_banner("", 0)
-            ptq_game_new({ starting_team = ptq_other_team(G.winner) })
+            ptq_game_new({})
         end
     end
 end

@@ -202,3 +202,34 @@ function ptq_resolve_contest (G, situation, rng)
     end
     return won, p, kind
 end
+
+-- Coin toss (pile ou face) deciding who throws the cochonnet first. Team 1
+-- calls ("pile" | "face"). Perks rig it: chanceux always wins, poissard
+-- always loses; opposite forces cancel out (both chanceux, both poissard:
+-- fair). Returns the winning team, the side that shows, and the perks that
+-- forced it ({ { team =, perk = }, ... }) or nil when fair.
+function ptq_coin_toss (G, call, rng)
+    local vote, forced = 0, {}
+    for team = 1, 2 do
+        local sign = team == 1 and 1 or -1
+        if (ptq_team_has_perk(G, team, "chanceux"))
+        then
+            vote = vote + sign
+            table.insert(forced, { team = team, perk = "chanceux" })
+        end
+        if (ptq_team_has_perk(G, team, "poissard"))
+        then
+            vote = vote - sign
+            table.insert(forced, { team = team, perk = "poissard" })
+        end
+    end
+    local winner
+    if (vote > 0) then winner = 1
+    elseif (vote < 0) then winner = 2
+    else
+        winner = rng() < 0.5 and 1 or 2
+        forced = nil
+    end
+    local other = call == "pile" and "face" or "pile"
+    return winner, winner == 1 and call or other, forced
+end

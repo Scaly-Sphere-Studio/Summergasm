@@ -130,16 +130,36 @@ petanque_config = {
     -- milieu, tireur (shoots). Perks: see perks below.
     teams = {
         { name = "Équipe Soleil", players = {
-            { name = "Tom",     role = "pointeur", portrait = "char/char1.png", perks = {} },
-            { name = "Camille", role = "milieu",   portrait = "char/char5.png", perks = { "charisme" } },
-            { name = "Léa",     role = "tireur",   portrait = "char/char4.png", perks = {} },
+            { name = "Tom",     role = "pointeur", portrait = "char1", perks = {} },
+            { name = "Camille", role = "milieu",   portrait = "char5", perks = { "charisme" } },
+            { name = "Léa",     role = "tireur",   portrait = "char4", perks = { "chanceux" } },
         } },
+        -- (no art yet: the intro shows team 1's portraits mirrored)
         { name = "Équipe Mistral", players = {
-            { name = "Dédé", role = "pointeur", perks = {} },
+            { name = "Dédé", role = "pointeur", perks = { "chanceux" } },
             { name = "Mimi", role = "milieu",   perks = {} },
             { name = "Jojo", role = "tireur",   perks = { "charisme" } },
         } },
     },
+    -- Portraits (assets/char/<id>.png) & where the head is in them (pixels:
+    -- center & size of the square cropped for the intro)
+    portraits = {
+        char1 = { file = "char/char1.png", w = 397, h = 1361, head = { 195, 190, 260 } },
+        char4 = { file = "char/char4.png", w = 324, h = 388, head = { 192, 95, 160 } },
+        char5 = { file = "char/char5.png", w = 288, h = 744, head = { 165, 112, 175 } },
+    },
+
+    -- Intro: staircase of heads, electric arc & plasma ball, then the coin toss
+    intro = {
+        enabled = true,
+        head_step = 0.32,       -- seconds between heads stepping in
+        arc_at = 2.3,           -- arc ignites
+        vs_at = 2.8,
+        end_at = 4.6,           -- the ball shrinks into the coin
+        flip_time = 1.6,
+        result_time = 2.0,
+    },
+
     -- Player perks: passive, always on
     perks = {
         charisme = { label = "Charisme", desc = "Contestations plus larges (10 cm) et plus sûres" },

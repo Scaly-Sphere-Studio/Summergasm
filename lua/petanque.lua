@@ -281,6 +281,7 @@ then
     ptq_require("rules")
     ptq_require("ai")
     ptq_require("hud")
+    ptq_require("intro")
     ptq_require("game")
 
     cochonnet = ptq_new_ball("cochonnet")
@@ -306,6 +307,7 @@ then
 
 elseif (is_unloading)
 then
+    if (ptq_intro_stop ~= nil) then ptq_intro_stop() end
     if (scene_main ~= nil) then window:removeRenderer(scene_main) end
     if (ui_renderer ~= nil) then window:removeRenderer(ui_renderer) end
 

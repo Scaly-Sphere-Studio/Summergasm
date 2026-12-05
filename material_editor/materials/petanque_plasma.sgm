@@ -1,0 +1,40 @@
+material petanque_plasma
+
+// Plasma ball of the petanque intro (lua/petanque/intro.lua): a glass sphere, crackling
+// filaments swirling out of a bright core, a glowing rim, flickering.
+//   energy   0: dim, 1: fully charged (the intro grows it)
+//   flicker  how much the brightness jumps
+
+settings { blend: alpha, lighting: unlit, cull: none, preview: card }
+
+param float energy = 1.0 range(0, 1)
+param float flicker = 0.35 range(0, 1)
+param float speed = 1.0 range(0, 4)
+param color core_color = #ffffff
+param color glow_color = #6fd0ff
+param color filament_color = #b89cff
+
+let t = Geometry.time * speed
+let p = Geometry.uv * 2.0 - 1.0
+let r = Vector.length(p)
+let ang = Math.atan2(p.y, p.x)
+
+// Inside the sphere (radius 0.8), a halo around it
+let inside = 1.0 - Math.smoothstep(0.78, 0.8, r)
+let halo = (1.0 - Math.smoothstep(0.8, 1.0, r)) * (1.0 - inside)
+
+// Filaments: ridged noise around the core, swirling, thin lines going outward
+let swirl = ang + r * 2.5 - t * 0.6
+let n = Noise.simplex(vec3(cos(swirl) * 1.6, sin(swirl) * 1.6, r * 1.5 - t * 0.8), fractal: ridged, octaves: 3)
+let filaments = Math.smoothstep(0.82, 0.97, n) * inside * Math.smoothstep(0.05, 0.25, r)
+
+// Core & rim
+let core = Math.saturate(1.0 - r / 0.22)
+let rim = Math.smoothstep(0.55, 0.8, r) * inside
+
+let flick = 1.0 - flicker * 0.5 * (1.0 + Noise.simplex(vec2(t * 7.0, 3.1), range: signed))
+let e = energy * flick
+
+let col = glow_color * (0.25 * inside + rim * 0.6 + halo * 0.8) + filament_color * filaments * 1.4 + core_color * core * core * 1.5
+output.color = col * e
+output.alpha = Math.saturate((0.35 * inside + rim * 0.4 + filaments + core + halo * 0.6) * energy)
