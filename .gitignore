@@ -69,5 +69,8 @@ settings.ini
 # Shared resources (symlink to \\192.168.1.242\Summergasm_res, see README)
 resources
 
+# Claude Code personal settings
+.claude/settings.local.json
+
 # Material editor: preview models are sources, not object files
 !material_editor/models/*.obj
