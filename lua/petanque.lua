@@ -242,35 +242,22 @@ then
         fmt.has_outline = true
         hint_area:setFmt(fmt)
     end
-    hint_area.string = "Glisser puis relâcher : lancer  -  R : nouvelle boule  -  T : terrain"
+    hint_area.string = "Glisser puis relâcher : lancer  -  clic maintenu en vol : effet  -  R : nouvelle boule  -  T : terrain"
     hint = GL.Plane.new(hint_area)
     hint_h = 36
     hint.scaling = vec3.new(hint_h, hint_h, 1)
     ui_renderer = GL.PlaneRenderer.new(ui_cam, true)
     ui_renderer.planes = { hint }
 
-    -- Aim: dots on the ground along the throw
-    aim_texture = petanque_tex.disc(32, 0xffffff, 0.3)
-    aim_dots = {}
-    for i = 1, 12 do
-        local dot = ptq_add(GL.Plane.new(aim_texture))
-        dot.rotation = vec3.new(-90, 0, 0)
-        dot.alpha = 0
-        aim_dots[i] = dot
-    end
-
     window:addRenderer(scene_main)
     window:addRenderer(ui_renderer)
 
     -- State
     ptq = {
-        aiming = false,     -- dragging
-        drag_from = nil,    -- court point where the drag started
-        power = 0, angle = 0,
         current = nil,      -- ball being thrown / in play
-        click_armed = false,
         events = {},        -- log of the sim's events (debug, autotest)
     }
+    ptq_require("throw")
 
     -- M1: one cochonnet on the court, a boule in the hand
     cochonnet = ptq_new_ball("cochonnet")
@@ -292,75 +279,19 @@ then
 elseif (is_running and ptq ~= nil)
 then
     local C = petanque_config
-    local T = C.throw
     local ww, wh = window:getDimensions()
 
     ptq_frame_camera()
 
-    -- Court point under the cursor (nil off the ground plane)
-    local function cursor_court ()
-        local cx, cy = window:getCursorPos()
-        local hx, hy, hz = cursor_on_plane(cam_main, cx, cy, ww, wh, vec3.new(0, 0, 0), vec3.new(0, 1, 0))
-        if (hx == nil) then return nil end
-        return ptq_court(hx, hz)
-    end
-
-    -- Slingshot: drag back from where the click started, release to throw.
-    -- The menu's click doesn't count (armed once released in this scene).
-    local click = window:clickIsHeld(GL.LEFT_CLICK)
-    if (not click) then ptq.click_armed = true end
+    -- Aiming, throw, steering, side view (lua/petanque/throw.lua). The
+    -- player throws the boule in the hand.
     local b = ptq.current
-    local can_throw = b ~= nil and sim:phase(b.id) == "hand" and not ptq.autopilot
-    if (can_throw and ptq.click_armed and window:clickIsPressed(GL.LEFT_CLICK))
+    if (b ~= nil and sim:phase(b.id) == "hand" and not ptq.autopilot and ptq_throw.ready ~= b)
     then
-        local x, y = cursor_court()
-        if (x ~= nil)
-        then
-            ptq.aiming = true
-            ptq.drag_from = { x, y }
-        end
+        ptq_throw_ready(b)
     end
-    if (ptq.aiming)
-    then
-        local x, y = cursor_court()
-        if (x ~= nil)
-        then
-            local dx, dy = ptq.drag_from[1] - x, ptq.drag_from[2] - y
-            local len = math.sqrt(dx * dx + dy * dy)
-            ptq.power = ptq_clamp(len / T.max_drag, 0, 1)
-            if (len > 1e-3)
-            then
-                ptq.angle = ptq_clamp(math.deg(math.atan(dy, dx)), -T.max_angle, T.max_angle)
-            end
-        end
-        if (not click)
-        then
-            ptq.aiming = false
-            if (ptq.power >= T.min_power)
-            then
-                local speed = ptq_lerp(T.min_speed, C.lofts[1].max_speed, ptq.power ^ T.curve)
-                -- M1: rolled from the circle (no loft yet)
-                sim:throw(b.id, C.circle_x, C.circle_y, b.r, ptq.angle, speed, 0, 0)
-            end
-            ptq.power = 0
-        end
-    end
-
-    -- Aim dots: along the direction, as long as the power
-    for i, dot in ipairs(aim_dots) do
-        if (ptq.aiming and ptq.power > 0)
-        then
-            local t = i / #aim_dots
-            local dist = t * ptq.power * 4.0
-            local a = math.rad(ptq.angle)
-            dot.translation = ptq_world(C.circle_x + math.cos(a) * dist, C.circle_y + math.sin(a) * dist, 0.004)
-            local s = (0.05 + 0.03 * (1 - t)) * S
-            dot.scaling = vec3.new(s, s, 1)
-            dot.alpha = 0.9 * (1 - 0.5 * t)
-        else
-            dot.alpha = 0
-        end
-    end
+    ptq_throw_update(dt)
+    ptq_side_layout(ww, wh)
 
     -- Physics & its events
     sim:step(dt)

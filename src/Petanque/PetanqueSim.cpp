@@ -265,7 +265,11 @@ namespace Petanque {
                     events->push_back({ "stop", b.id, -1, b.p, 0.f });
                 return;
             }
-            float const keep = 1.f - std::clamp(s0.props.absorb * b.mods.absorb, 0.f, 1.f);
+            // Steep landings (plombée) lose more of their horizontal speed
+            float const speed_in = std::max(glm::length(b.v), 1e-4f);
+            float const steep = vz / speed_in;
+            float const keep = std::pow(1.f - std::clamp(s0.props.absorb * b.mods.absorb, 0.f, 1.f),
+                1.f + 4.f * steep * steep);
             b.v.x *= keep;
             b.v.y *= keep;
             float const up = vz * std::clamp(s0.props.restitution * b.mods.restitution, 0.f, 0.95f);

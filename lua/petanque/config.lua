@@ -12,10 +12,9 @@ petanque_config = {
     cells_x = 320,
     cells_y = 112,
     display_scale = 4,
-    -- Throwing circle: center (court meters) & release height of the boule
+    -- Throwing circle: center (court meters)
     circle_x = 1.0,
     circle_y = 0.0,
-    release_z = 0.7,
 
     -- World units per meter (the 3D scene's scale)
     world_scale = 100,
@@ -84,11 +83,16 @@ petanque_config = {
         curve = 1.2,
         min_speed = 0.6,
     },
-    -- Lofts (wheel / 1-2-3): angle above the horizontal & speed at full power
+    -- Steering after release: cursor this far (meters) to the side of the
+    -- ball = full steering
+    steer_range = 1.0,
+
+    -- Lofts (wheel / 1-2-3): angle above the horizontal, speed at full
+    -- power, release height (meters, the ball's center)
     lofts = {
-        { name = "Roulette",     angle = 8,  max_speed = 7.5 },
-        { name = "Demi-portée",  angle = 35, max_speed = 8.5 },
-        { name = "Plombée",      angle = 62, max_speed = 10.0 },
+        { name = "Roulette",     angle = 6,  max_speed = 7.5,  release_z = 0.25 },
+        { name = "Demi-portée",  angle = 35, max_speed = 8.5,  release_z = 0.6 },
+        { name = "Plombée",      angle = 62, max_speed = 10.0, release_z = 0.8 },
     },
 
     -- Camera of the 3/4 view: pitch (degrees, negative: looking down), fov

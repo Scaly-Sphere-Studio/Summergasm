@@ -154,6 +154,90 @@ function tests.m2 ()
     log("done")
 end
 
+-- M3: flight & landing match the prediction, lofts, side view, steering
+local function land_event (id)
+    for _, e in ipairs(ptq.events) do
+        if (e.type == "land" and e.id == id) then return e end
+    end
+end
+
+function tests.m3 ()
+    local C = petanque_config
+    ptq.autopilot = true
+    sim:place(cochonnet.id, 9.3, 1.4)
+    if (ptq.current ~= nil) then ptq_remove_ball(ptq.current) end
+    ptq.current = nil
+    -- Preview while aiming
+    terrain:fill(TerrainMap.DIRT)
+    local b = ptq_new_ball("boule", 1, 1)
+    ptq.current = b
+    ptq_throw_ready(b)
+    ptq_throw.loft = 2
+    ptq_throw.forced = { power = 0.55, angle = 6 }
+    wait(0.6)
+    check(ptq_throw.preview ~= nil and ptq_throw.preview.landed, "aiming shows a landing preview")
+    shot("m3_aiming")
+    ptq_throw.forced = nil
+    ptq_throw.aiming = false
+    ptq_remove_ball(b)
+    ptq.current = nil
+
+    local stops = {}
+    for loft = 1, #C.lofts do
+        local ox, oy, oz = ptq_throw_origin(loft)
+        terrain:fill(TerrainMap.DIRT)
+        local speed = ptq_throw_speed(0.6, loft)
+        local _, lx, ly = sim:predict(ox, oy, oz, 3, speed, C.lofts[loft].angle, 0, nil, "flight")
+        b = ptq_new_ball("boule", 1, 1)
+        ptq_throw_execute(b, 3, speed, loft, 0, false)
+        if (loft == 3) then wait(0.7) shot("m3_flight_plombee") end
+        wait_settled()
+        local e = land_event(b.id)
+        local x, y = ball_pos(b)
+        local err = e and math.sqrt((e.x - lx) ^ 2 + (e.y - ly) ^ 2) or 99
+        local roll = e and math.sqrt((x - e.x) ^ 2 + (y - e.y) ^ 2) or 0
+        stops[loft] = roll
+        log("%s: speed %.2f, landed (%.3f, %.3f) predicted (%.3f, %.3f) error %.4f m, rolled %.2f m after",
+            C.lofts[loft].name, speed, e and e.x or 0, e and e.y or 0, lx, ly, err, roll)
+        check(err < 0.01, C.lofts[loft].name .. " lands within 1 cm of the prediction")
+        ptq_remove_ball(b)
+    end
+    check(stops[3] < 0.5 * stops[1], "plombée stops near its landing, roulette rolls far")
+
+    -- Steering: same roulette, once steered left all along
+    local function steered_throw (input)
+        terrain:fill(TerrainMap.DIRT)
+        sim:seed(1)
+        local ball = ptq_new_ball("boule", 1, 1)
+        ptq_throw_execute(ball, 0, ptq_throw_speed(0.55, 1), 1, 0, false)
+        local t0, speed_half, auth_1, auth_19 = elapsed, nil, nil, nil
+        while (sim:phase(ball.id) == "flight" or sim:phase(ball.id) == "rolling") do
+            if (input ~= 0) then sim:steer(ball.id, input) end
+            local dt_ = elapsed - t0
+            if (speed_half == nil and dt_ >= 0.5)
+            then
+                local _, _, _, vx, vy, vz = sim:getBall(ball.id)
+                speed_half = math.sqrt(vx * vx + vy * vy + vz * vz)
+            end
+            if (auth_1 == nil and dt_ >= 1.0) then auth_1 = sim:steerAuthority(ball.id) end
+            if (auth_19 == nil and dt_ >= 1.9) then auth_19 = sim:steerAuthority(ball.id) end
+            coroutine.yield()
+        end
+        local x, y = ball_pos(ball)
+        ptq_remove_ball(ball)
+        return x, y, speed_half or 0, auth_1 or -1, auth_19 or -1
+    end
+    local x0, y0, v0 = steered_throw(0)
+    local x1, y1, v1, a1, a19 = steered_throw(1)
+    log("unsteered stop (%.2f, %.2f), steered stop (%.2f, %.2f), speed at 0.5 s %.3f vs %.3f, authority 1 s %.2f, 1.9 s %.2f",
+        x0, y0, x1, y1, v0, v1, a1, a19)
+    check(y1 - y0 > 0.3, "steering bends the path (left)")
+    check(math.abs(v1 - v0) / math.max(v0, 1e-3) < 0.03, "steering keeps the speed")
+    check(a1 > 0 and a1 < 0.3, "steering authority fading at 1 s")
+    check(a19 == 0 or a19 == -1, "no steering left after ~1.8 s")
+    log("done")
+end
+
 co = coroutine.create(tests[test] or function () log("unknown test %s", tostring(test)) end)
 
 function petanque_autotest_step (dt)
