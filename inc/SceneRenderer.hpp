@@ -54,7 +54,34 @@ struct PointLight
     // Radius of the light source, in world units (0: point light). Penumbras
     // widen with it and with the distance between casters and receivers:
     // sharp where a caster touches the receiver, softer farther away.
+    // Also the disc whose visible share dims the halo (see below).
     float size{ 0.f };
+
+    // Halo: a glow around the light (bloom), e.g. a lamp, a sun, or a
+    // particle the light follows: a disc facing the camera, at the light's
+    // depth. Lighting must be on. A light of radius 0 lights nothing: only
+    // its halo shows.
+    bool halo{ false };
+    // Off (default): the halo is part of the scene, hidden texel by texel by
+    // the opaque texels in front of it, under the translucent ones (e.g. a
+    // light behind a window only shows through its transparent parts).
+    // On: a glare drawn over the whole scene, dimmed by how much of the
+    // light's disc (size, or halo_size / 20 for a point light) the camera
+    // sees: hidden by opaque texels of any plane (casting shadows or not),
+    // tinted through translucent ones (shadow transmission).
+    bool halo_on_top{ false };
+    // Radius of the glow, in world units
+    float halo_size{ 100.f };
+    // sRGB, times color: the halo's color is color * halo_color
+    glm::vec3 halo_color{ 1.f };
+    // Times intensity
+    float halo_intensity{ 1.f };
+    // Radius of the bright core, as a share of halo_size: the glow then
+    // falls off as an inverse square, down to 0 at halo_size
+    float halo_core{ 0.08f };
+    // Replaces the built-in glow when set: RGB tint & alpha strength, the
+    // image spanning 2 * halo_size, facing the camera
+    SSS::GL::Texture::Shared halo_texture;
 };
 
 // Renders a whole 3D scene of planes seen through a (perspective) camera.
@@ -202,6 +229,9 @@ public:
     float getLightingFactor(std::shared_ptr<SSS::GL::PlaneBase> const& plane) const;
     // Whether the plane casts shadows (default: true)
     void setCastShadow(std::shared_ptr<SSS::GL::PlaneBase> const& plane, bool cast);
+    // DEBUG: logs the last frame's shadow frustums & writes their layers as
+    // BMPs (prefix + "_layer<n>_depth.bmp", ...) in the working directory
+    void dumpShadowMaps(std::string const& prefix);
     bool getCastShadow(std::shared_ptr<SSS::GL::PlaneBase> const& plane) const;
     // How much light goes through the plane's texels, tinted by their color:
     // 0 = opaque (default), 1 = colored glass
@@ -415,14 +445,21 @@ private:
     void _cullLights(glm::ivec4 const& viewport);
     void _followPlanes();
 
-    // Corners of the camera's view between the nearest and farthest lit or
-    // shadow casting planes (with shadow_fit_margin), fitted by shadow maps.
-    // Returns false without camera or planes.
-    bool _computeViewSlab(std::array<glm::vec3, 8>& corners) const;
+    // What the camera sees of the lit planes (and meshes' bounding boxes),
+    // its view enlarged by shadow_fit_margin: polygons, their points one
+    // after the other (sizes: point count of each; normals: their facing,
+    // zero when unknown), fitted by shadow maps. Returns false when there's
+    // none.
+    bool _computeShadowReceivers(std::vector<glm::vec3>& points, std::vector<uint32_t>& sizes,
+        std::vector<glm::vec3>& normals) const;
+    std::vector<glm::vec3> _receiver_points;
+    std::vector<uint32_t> _receiver_sizes;
+    std::vector<glm::vec3> _receiver_normals;
     // Also returns the frustum's z_near, z_far & light size in uv * depth, and
     // the width of the shadows' fade along its sides (0: none, view covered)
-    glm::mat4 _shadowViewProjection(PointLight const& light, bool has_slab,
-        std::array<glm::vec3, 8> const& slab, glm::vec4& frustum, float& edge_fade) const;
+    glm::mat4 _shadowViewProjection(PointLight const& light, std::vector<glm::vec3> const& receivers,
+        std::vector<uint32_t> const& sizes, std::vector<glm::vec3> const& normals,
+        glm::vec4& frustum, float& edge_fade) const;
 
     // Instances, lights, tile ranges, light indices
     std::array<GLuint, 4> _ssbos{};
@@ -444,4 +481,33 @@ private:
     bool _translucent_casters{ false };
     void _allocateShadowMaps(int layers);
     void _renderShadowMaps();
+
+    // Halos (see PointLight::halo). Each halo drawn on top gets a layer of
+    // the occlusion map: its disc seen from the camera, rendered by the
+    // shadow shaders with every plane as a caster.
+    static constexpr int halo_occlusion_size = 32;
+    static constexpr int max_halos = 16;
+    struct Halo {
+        PointLight const* light;
+        glm::mat4 occlusion_vp;
+        glm::vec4 light_pos_dist;   // position & distance to the camera
+        GLint layer;                // occlusion map layer, -1: none (in the scene)
+    };
+    std::vector<Halo> _halos;
+    int _occluded_halos{ 0 };
+    HotShaders _halo_shaders{ "light_halo" };
+    GLuint _halo_fbo{ 0 };
+    GLuint _halo_depth{ 0 };
+    GLuint _halo_color{ 0 };
+    GLuint _halo_vao{ 0 };
+    int _halo_layers{ 0 };
+    // Halos in front of the camera, and their occlusion map's view projection
+    void _prepareHalos();
+    // Needs the same state as _renderShadowMaps
+    void _renderHaloOcclusion();
+    // Additive. on_top: the glares over the finished scene, else the halos
+    // in the scene (depth tested, between the opaque & translucent passes).
+    // shadow_unit: the first reserved texture unit. Leaves no VAO bound and
+    // the halo program in use.
+    void _drawHalos(GLint shadow_unit, bool on_top);
 };

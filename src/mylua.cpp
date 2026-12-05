@@ -6,6 +6,7 @@
 #include "Settings.hpp"
 #include "SignalManager.hpp"
 #include "Transition.hpp"
+#include "CameraLens.hpp"
 #include "renpy/RenpyParser.h"
 
 #include <algorithm>
@@ -1220,6 +1221,11 @@ bool setup_lua()
     vec2["x"] = &glm::vec2::x;
     vec2["y"] = &glm::vec2::y;
 
+    // Lens shift of a camera (NDC, see CameraLens.hpp): the view slides up /
+    // right without the camera turning, verticals staying vertical
+    lua["setLensShift"] = [](GL::Camera* cam, glm::vec2 shift) { setLensShift(*cam, shift); };
+    lua["getLensShift"] = [](GL::Camera* cam) { return getLensShift(*cam); };
+
     // Whole 3D scene of planes, see SceneRenderer.hpp
     auto scene_renderer = lua.new_usertype<SceneRenderer>("SceneRenderer", sol::factories(
         []() { return SceneRenderer::create(); },
@@ -1297,7 +1303,9 @@ bool setup_lua()
     scene_renderer["shadows"] = &SceneRenderer::shadows;
     scene_renderer["shadow_map_size"] = &SceneRenderer::shadow_map_size;
     scene_renderer["shadow_fit_margin"] = &SceneRenderer::shadow_fit_margin;
-    scene_renderer["setCastShadow"] = [](SceneRenderer& ren, GL::Plane* plane, bool cast) {
+    // DEBUG: dumpShadowMaps(prefix), see SceneRenderer::dumpShadowMaps
+    scene_renderer["dumpShadowMaps"] = &SceneRenderer::dumpShadowMaps;
+    scene_renderer["setCastShadow"] =[](SceneRenderer& ren, GL::Plane* plane, bool cast) {
         ren.setCastShadow(GL::Plane::get(plane), cast);
     };
     scene_renderer["getCastShadow"] = [](SceneRenderer& ren, GL::Plane* plane) {
@@ -1428,6 +1436,24 @@ bool setup_lua()
     point_light["shadow_softness"] = &PointLight::shadow_softness;
     point_light["shadow_ambient"] = &PointLight::shadow_ambient;
     point_light["size"] = &PointLight::size;
+    point_light["halo"] = &PointLight::halo;
+    point_light["halo_on_top"] = &PointLight::halo_on_top;
+    point_light["halo_size"] = &PointLight::halo_size;
+    point_light["halo_color"] = &PointLight::halo_color;
+    point_light["halo_intensity"] = &PointLight::halo_intensity;
+    point_light["halo_core"] = &PointLight::halo_core;
+    // halo_texture = texture | path in the assets folder | nil
+    point_light["halo_texture"] = sol::property(
+        [](PointLight& light) { return light.halo_texture; },
+        [](PointLight& light, sol::object texture) {
+            if (texture.is<GL::Texture*>())
+                light.halo_texture = GL::Texture::get(texture.as<GL::Texture*>());
+            else if (texture.is<std::string>())
+                light.halo_texture = GL::Texture::create(std::filesystem::path{ texture.as<std::string>() });
+            else
+                light.halo_texture = nullptr;
+        }
+    );
 
     // Folding paper map mesh, see FoldingMap.hpp
     // FoldingMap.new(front, back, width, height): textures (back can be nil:

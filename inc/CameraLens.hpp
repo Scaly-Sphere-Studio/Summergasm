@@ -1,0 +1,29 @@
+#pragma once
+
+#include "includes.hpp"
+
+// Lens shift of a camera (off-axis projection, like a tilt-shift lens): the
+// image slides across the frustum instead of the camera turning. A level
+// camera shifted up sees above it while vertical lines stay vertical and
+// planes facing it stay undistorted. Pitching it up would make them converge
+// instead (the back wall leaning away, the ceiling seeming to slope down).
+// Not part of SSS::GL's Camera: kept per camera here, and applied by whoever
+// reads its matrices (SceneRenderer, Painter) through the functions below.
+//
+// Shift in NDC (1 = half the screen), positive: the view moves up / right.
+// A level camera shifted by tan(pitch) / tan(fov / 2) centers the view where
+// a camera pitched up by `pitch` would.
+void setLensShift(SSS::GL::Camera const& camera, glm::vec2 shift);
+glm::vec2 getLensShift(SSS::GL::Camera const& camera);
+
+// Aspect ratio (width / height) of the target being drawn, when it isn't the
+// window (see SubScene): cameras compute their projection for the window, it
+// is rescaled to this. 0: the window's (default). Set by whoever binds the
+// target, for the time it draws.
+void setLensTargetAspect(float aspect);
+float getLensTargetAspect();
+
+// The camera's projection / view projection with its lens shift (and the
+// target's aspect, see above) applied
+glm::mat4 lensProjection(SSS::GL::Camera const& camera);
+glm::mat4 lensVP(SSS::GL::Camera const& camera);

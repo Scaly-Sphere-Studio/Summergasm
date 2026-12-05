@@ -1,7 +1,11 @@
 #include "SceneRenderer.hpp"
 #include "Dialog.hpp"
 #include "MapOverlay.hpp"
+#include "CameraLens.hpp"
 #include <fstream>
+#include <cstdio>
+#include <format>
+#include <unordered_map>
 
 SceneRenderer::Shared SceneRenderer::create(SSS::GL::Camera::Shared camera)
 {
@@ -578,6 +582,14 @@ SceneRenderer::~SceneRenderer()
         glDeleteTextures(1, &_shadow_white);
     if (_shadow_depth_sampler != 0)
         glDeleteSamplers(1, &_shadow_depth_sampler);
+    if (_halo_fbo != 0)
+        glDeleteFramebuffers(1, &_halo_fbo);
+    if (_halo_depth != 0)
+        glDeleteTextures(1, &_halo_depth);
+    if (_halo_color != 0)
+        glDeleteTextures(1, &_halo_color);
+    if (_halo_vao != 0)
+        glDeleteVertexArrays(1, &_halo_vao);
 }
 
 bool SceneRenderer::_isDrawn(std::shared_ptr<SSS::GL::PlaneBase> const& plane)
@@ -595,72 +607,100 @@ void SceneRenderer::_followPlanes()
     }
 }
 
-bool SceneRenderer::_computeViewSlab(std::array<glm::vec3, 8>& corners) const
+bool SceneRenderer::_computeShadowReceivers(std::vector<glm::vec3>& points,
+    std::vector<uint32_t>& sizes, std::vector<glm::vec3>& normals) const
 {
+    points.clear();
+    sizes.clear();
+    normals.clear();
+    glm::vec3 normal(0.f);
     if (!camera)
         return false;
 
-    // View-space depth range of the planes that matter for shadows, from
-    // their corners (PlaneRenderer's vertices): tilted planes span depths
-    glm::mat4 const view = camera->getView();
-    float d_min = FLT_MAX, d_max = -FLT_MAX;
+    // The camera's view (enlarged by shadow_fit_margin) as 6 half-spaces:
+    // dot(plane, (p, 1)) >= 0 inside, from the rows of its view projection
+    glm::mat4 const vp = lensVP(*camera);
+    auto const row = [&](int i) { return glm::vec4(vp[0][i], vp[1][i], vp[2][i], vp[3][i]); };
+    float const xy = 1.f + std::max(shadow_fit_margin, 0.f);
+    std::array<glm::vec4, 6> const clip_planes{
+        xy * row(3) - row(0), xy * row(3) + row(0),
+        xy * row(3) - row(1), xy * row(3) + row(1),
+        row(3) + row(2), row(3) - row(2) };
+
+    // Each lit polygon clipped by the view (Sutherland-Hodgman): what's
+    // left is what the camera sees of it
+    std::vector<glm::vec3> polygon, clipped;
+    auto const add_polygon = [&]() {
+        for (auto const& plane : clip_planes) {
+            clipped.clear();
+            for (size_t i = 0; i < polygon.size(); ++i) {
+                glm::vec3 const& a = polygon[i];
+                glm::vec3 const& b = polygon[(i + 1) % polygon.size()];
+                float const da = glm::dot(plane, glm::vec4(a, 1.f));
+                float const db = glm::dot(plane, glm::vec4(b, 1.f));
+                if (da >= 0.f)
+                    clipped.push_back(a);
+                if ((da >= 0.f) != (db >= 0.f))
+                    clipped.push_back(a + (b - a) * (da / (da - db)));
+            }
+            polygon.swap(clipped);
+            if (polygon.empty())
+                return;
+        }
+        points.insert(points.end(), polygon.cbegin(), polygon.cend());
+        sizes.push_back(static_cast<uint32_t>(polygon.size()));
+        normals.push_back(normal);
+    };
+
+    // Planes receiving light (PlaneRenderer's vertices: a unit quad)
     for (auto const& plane : _planes) {
         if (!_isDrawn(plane))
             continue;
         auto const it = _plane_lighting.find(plane.get());
-        if (it != _plane_lighting.cend() && it->second.factor <= 0.f && !it->second.cast_shadow)
+        if (it != _plane_lighting.cend() && it->second.factor <= 0.f)
             continue;
-        glm::mat4 const model_view = view * plane->getModelMat4();
-        for (float const y : { -0.5f, 0.5f }) {
-            for (float const x : { -0.5f, 0.5f }) {
-                float const depth = -(model_view * glm::vec4(x, y, 0.f, 1.f)).z;
-                d_min = std::min(d_min, depth);
-                d_max = std::max(d_max, depth);
-            }
+        glm::mat4 const model = plane->getModelMat4();
+        // Its facing, to skip it for lights behind it; none (always kept)
+        // with a normal map, which can turn texels toward them
+        normal = glm::vec3(0.f);
+        if (it == _plane_lighting.cend() || !it->second.normal_map) {
+            glm::vec3 const n = glm::transpose(glm::inverse(glm::mat3(model))) * glm::vec3(0.f, 0.f, 1.f);
+            if (glm::length(n) > 1e-6f)
+                normal = glm::normalize(n);
         }
+        polygon.clear();
+        for (glm::vec2 const c : { glm::vec2(-.5f, -.5f), glm::vec2(.5f, -.5f), glm::vec2(.5f, .5f), glm::vec2(-.5f, .5f) })
+            polygon.push_back(glm::vec3(model * glm::vec4(c, 0.f, 1.f)));
+        add_polygon();
     }
-    // Meshes: the corners of their bounding box
+    // Meshes: the faces of their bounding box
+    static constexpr std::array<std::array<int, 4>, 6> faces{ {
+        { 0, 1, 3, 2 }, { 4, 5, 7, 6 }, { 0, 1, 5, 4 }, { 2, 3, 7, 6 }, { 0, 2, 6, 4 }, { 1, 3, 7, 5 } } };
+    normal = glm::vec3(0.f);
     for (auto const& draw : _mesh_draws) {
-        glm::mat4 const model_view = view * draw.mesh->getModelMat4();
+        glm::mat4 const model = draw.mesh->getModelMat4();
         glm::vec3 const lo = draw.mesh->getBoundsMin();
         glm::vec3 const hi = draw.mesh->getBoundsMax();
-        for (int i = 0; i < 8; ++i) {
-            glm::vec3 const corner((i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y, (i & 4) ? hi.z : lo.z);
-            float const depth = -(model_view * glm::vec4(corner, 1.f)).z;
-            d_min = std::min(d_min, depth);
-            d_max = std::max(d_max, depth);
-        }
-    }
-    float const z_near = camera->getZNear();
-    d_min = std::max(d_min, z_near);
-    if (d_max < d_min)
-        return false;
-
-    // Unproject the screen corners at both depths
-    glm::mat4 const proj = camera->getProjection();
-    glm::mat4 const inv_vp = glm::inverse(proj * view);
-    float const xy = 1.f + std::max(shadow_fit_margin, 0.f);
-    size_t i = 0;
-    for (float const depth : { d_min, d_max }) {
-        glm::vec4 const clip = proj * glm::vec4(0.f, 0.f, -depth, 1.f);
-        float const ndc_z = clip.z / clip.w;
-        for (float const y : { -xy, xy }) {
-            for (float const x : { -xy, xy }) {
-                glm::vec4 const world = inv_vp * glm::vec4(x, y, ndc_z, 1.f);
-                corners[i++] = glm::vec3(world) / world.w;
+        for (auto const& face : faces) {
+            polygon.clear();
+            for (int const i : face) {
+                glm::vec3 const corner((i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y, (i & 4) ? hi.z : lo.z);
+                polygon.push_back(glm::vec3(model * glm::vec4(corner, 1.f)));
             }
+            add_polygon();
         }
     }
-    return true;
+    return !points.empty();
 }
 
-// Perspective view from the light, never wider than shadow_fov. When the view
-// slab is entirely on one side of the light, the frustum is aimed at it and
-// fitted to it: the shadow map's texels are spent on what's visible, and no
-// visible shadow is cut by the frustum's edges. Otherwise, it's the whole
-// cone toward shadow_direction.
-glm::mat4 SceneRenderer::_shadowViewProjection(PointLight const& light, bool has_slab,
-    std::array<glm::vec3, 8> const& slab, glm::vec4& frustum, float& edge_fade) const
+// Perspective view from the light, never wider than shadow_fov. When some of
+// the visible receivers are in front of the light, the frustum is aimed at
+// them and fitted to them: the shadow map's texels are spent on what's
+// visible, and no visible shadow is cut by the frustum's edges. Otherwise,
+// it's the whole cone toward shadow_direction.
+glm::mat4 SceneRenderer::_shadowViewProjection(PointLight const& light,
+    std::vector<glm::vec3> const& receivers, std::vector<uint32_t> const& sizes,
+    std::vector<glm::vec3> const& normals, glm::vec4& frustum, float& edge_fade) const
 {
     // Shadows fade out over this part of the shadow map's sides (in uv),
     // instead of stopping hard at the edge of the light's cone
@@ -679,32 +719,79 @@ glm::mat4 SceneRenderer::_shadowViewProjection(PointLight const& light, bool has
     glm::vec2 tan_min(-max_tan), tan_max(max_tan);
     glm::mat4 view = look(light.shadow_direction);
 
-    if (has_slab) {
-        // Aimed at the slab: average direction of its corners
+    // Receivers the light can reach: not facing away from it (past the
+    // terminator's wrap) at every point
+    float const wrap = std::max(light.terminator_width, 0.f);
+    std::vector<char> kept(sizes.size(), 0);
+    {
+        size_t first = 0;
+        for (size_t k = 0; k < sizes.size(); ++k) {
+            glm::vec3 const& n = normals[k];
+            bool reached = n == glm::vec3(0.f);
+            for (uint32_t i = 0; !reached && i < sizes[k]; ++i) {
+                glm::vec3 const to_light = light.position - receivers[first + i];
+                float const length = glm::length(to_light);
+                reached = length < 1e-4f || glm::dot(n, to_light) / length > -wrap;
+            }
+            kept[k] = reached ? 1 : 0;
+            first += sizes[k];
+        }
+    }
+
+    if (std::find(kept.cbegin(), kept.cend(), 1) != kept.cend()) {
+        // Aimed at the receivers (within its radius, if any): average
+        // direction of their points
         glm::vec3 aim(0.f);
-        for (auto const& corner : slab) {
-            glm::vec3 const d = corner - light.position;
-            float const length = glm::length(d);
-            if (length > 1e-4f)
-                aim += d / length;
+        for (bool const in_radius : { true, false }) {
+            size_t first = 0;
+            for (size_t k = 0; k < sizes.size(); ++k) {
+                for (uint32_t i = 0; kept[k] && i < sizes[k]; ++i) {
+                    glm::vec3 const d = receivers[first + i] - light.position;
+                    float const length = glm::length(d);
+                    if (length > 1e-4f && (!in_radius || length < light.radius))
+                        aim += d / length;
+                }
+                first += sizes[k];
+            }
+            if (glm::length(aim) > 1e-4f)
+                break;
         }
         glm::mat4 const aimed_view = look(aim);
         glm::vec2 fit_min(FLT_MAX), fit_max(-FLT_MAX);
         float depth_min = FLT_MAX, depth_max = 0.f;
-        bool fits = glm::length(aim) > 1e-4f;
-        for (size_t i = 0; fits && i < slab.size(); ++i) {
-            glm::vec3 const v(aimed_view * glm::vec4(slab[i], 1.f));
-            float const depth = -v.z;
-            // Part of the view behind the light: keep the whole cone
-            if (depth < z_near) {
-                fits = false;
-                break;
-            }
-            glm::vec2 const t = glm::vec2(v) / depth;
+        // Each receiver polygon clipped by the near plane: a polygon partly
+        // behind the light (one beside it) widens the frustum up to
+        // shadow_fov on that side
+        auto const add = [&](glm::vec3 const& p) {
+            float const depth = -p.z;
+            glm::vec2 const t = glm::vec2(p) / depth;
             fit_min = glm::min(fit_min, t);
             fit_max = glm::max(fit_max, t);
             depth_min = std::min(depth_min, depth);
             depth_max = std::max(depth_max, depth);
+        };
+        bool fits = false;
+        if (glm::length(aim) > 1e-4f) {
+            size_t first = 0;
+            for (size_t k = 0; k < sizes.size(); ++k) {
+                uint32_t const size = sizes[k];
+                for (uint32_t i = 0; kept[k] && i < size; ++i) {
+                    glm::vec3 const a(aimed_view * glm::vec4(receivers[first + i], 1.f));
+                    glm::vec3 const b(aimed_view * glm::vec4(receivers[first + (i + 1) % size], 1.f));
+                    float const da = -a.z - z_near;
+                    float const db = -b.z - z_near;
+                    if (da >= 0.f) {
+                        add(a);
+                        fits = true;
+                    }
+                    if ((da >= 0.f) != (db >= 0.f)) {
+                        glm::vec3 p = a + (b - a) * (da / (da - db));
+                        p.z = -z_near;
+                        add(p);
+                    }
+                }
+                first += size;
+            }
         }
         if (fits) {
             view = aimed_view;
@@ -720,7 +807,24 @@ glm::mat4 SceneRenderer::_shadowViewProjection(PointLight const& light, bool has
             z_far = std::min(z_far, depth_max * 1.05f);
         }
     }
-    if (tan_max.x <= tan_min.x || tan_max.y <= tan_min.y || z_far <= z_near) {
+    bool const degenerate = tan_max.x <= tan_min.x || tan_max.y <= tan_min.y || z_far <= z_near;
+    // DEBUG (pottery ceiling): logs each change of the shadow frustum's mode
+    {
+        static std::unordered_map<PointLight const*, int> modes;
+        int const mode = degenerate ? 2 : (view == look(light.shadow_direction) ? 1 : 0);
+        auto const [it, inserted] = modes.try_emplace(&light, -1);
+        if (it->second != mode) {
+            it->second = mode;
+            char buffer[512];
+            std::snprintf(buffer, sizeof(buffer),
+                "SHADOW DEBUG: mode %s, light (%.1f, %.1f, %.1f), receiver points %d, tan x [%.3f, %.3f] y [%.3f, %.3f], z [%.1f, %.1f], fade %.2f",
+                mode == 0 ? "fitted" : mode == 1 ? "CONE (fit failed)" : "DEGENERATE",
+                light.position.x, light.position.y, light.position.z, static_cast<int>(receivers.size()),
+                tan_min.x, tan_max.x, tan_min.y, tan_max.y, z_near, z_far, edge_fade);
+            LOG_MSG(std::string(buffer));
+        }
+    }
+    if (degenerate) {
         frustum = glm::vec4(1.f, 2.f, 0.f, 0.f);
         return glm::perspective(glm::radians(1.f), 1.f, 1.f, 2.f) * view;
     }
@@ -745,11 +849,16 @@ void SceneRenderer::_cullLights(glm::ivec4 const& viewport)
     _gpu_lights.clear();
 
     glm::mat4 const view = camera ? camera->getView() : glm::mat4(1);
-    glm::mat4 const proj = camera ? camera->getProjection() : glm::mat4(1);
+    glm::mat4 const proj = camera ? lensProjection(*camera) : glm::mat4(1);
     float const z_near = camera ? camera->getZNear() : 0.f;
     int shadow_layers = 0;
-    std::array<glm::vec3, 8> slab;
-    bool const has_slab = shadows && _computeViewSlab(slab);
+    if (shadows)
+        _computeShadowReceivers(_receiver_points, _receiver_sizes, _receiver_normals);
+    else {
+        _receiver_points.clear();
+        _receiver_sizes.clear();
+        _receiver_normals.clear();
+    }
 
     for (auto const& light : lights) {
         if (!light || !light->enabled || light->radius <= 0.f)
@@ -793,7 +902,7 @@ void SceneRenderer::_cullLights(glm::ivec4 const& viewport)
             glm::vec4(0.f)
         };
         if (shadows && light->cast_shadows && shadow_layers < max_shadow_lights) {
-            gpu_light.shadow_vp = _shadowViewProjection(*light, has_slab, slab,
+            gpu_light.shadow_vp = _shadowViewProjection(*light, _receiver_points, _receiver_sizes, _receiver_normals,
                 gpu_light.shadow_frustum, gpu_light.shadow.w);
             gpu_light.shadow_params = glm::vec4(static_cast<float>(shadow_layers++),
                 std::max(light->shadow_bias, 0.f), std::max(light->shadow_softness, 0.f),
@@ -1169,6 +1278,131 @@ static void set_shadow_map_params(bool depth_compare)
     }
 }
 
+// 24-bit BMP, rows bottom-up (as read from GL)
+static void write_bmp(std::string const& path, int w, int h, std::vector<uint8_t> const& rgb)
+{
+    int const row = (w * 3 + 3) & ~3;
+    uint32_t const data_size = static_cast<uint32_t>(row * h);
+    uint8_t header[54]{};
+    auto const put32 = [&](int at, uint32_t v) { for (int i = 0; i < 4; ++i) header[at + i] = static_cast<uint8_t>(v >> (8 * i)); };
+    header[0] = 'B';
+    header[1] = 'M';
+    put32(2, 54 + data_size);
+    put32(10, 54);
+    put32(14, 40);
+    put32(18, static_cast<uint32_t>(w));
+    put32(22, static_cast<uint32_t>(h));
+    header[26] = 1;
+    header[28] = 24;
+    put32(34, data_size);
+    std::ofstream file(path, std::ios::binary);
+    file.write(reinterpret_cast<char const*>(header), sizeof(header));
+    std::vector<uint8_t> line(static_cast<size_t>(row), 0);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            size_t const i = (static_cast<size_t>(y) * w + x) * 3;
+            line[x * 3 + 0] = rgb[i + 2];
+            line[x * 3 + 1] = rgb[i + 1];
+            line[x * 3 + 2] = rgb[i + 0];
+        }
+        file.write(reinterpret_cast<char const*>(line.data()), row);
+    }
+}
+
+void SceneRenderer::dumpShadowMaps(std::string const& prefix)
+{
+    if (_shadow_fbo == 0 || _shadow_size <= 0) {
+        LOG_MSG("SHADOW DEBUG: no shadow map to dump");
+        return;
+    }
+    int const size = _shadow_size;
+    // Downsampled to at most 1024 pixels, keeping each block's nearest depth
+    int const step = std::max(1, size / 1024);
+    int const out = size / step;
+    std::vector<float> texels(static_cast<size_t>(size) * size * 4);
+
+    for (auto const& light : _gpu_lights) {
+        auto const layer = static_cast<GLint>(light.shadow_params.x);
+        if (layer < 0)
+            continue;
+        glm::mat4 const& vp = light.shadow_vp;
+        LOG_MSG(std::format("SHADOW DEBUG: dump layer {}: light ({:.1f}, {:.1f}, {:.1f}) radius {:.0f}, "
+            "z [{:.2f}, {:.1f}], light uv ({:.4f}, {:.4f}), edge fade {:.2f}, bias {:.2f}, softness {:.2f}",
+            layer, light.position_radius.x, light.position_radius.y, light.position_radius.z, light.position_radius.w,
+            light.shadow_frustum.x, light.shadow_frustum.y, light.shadow_frustum.z, light.shadow_frustum.w,
+            light.shadow.w, light.shadow_params.y, light.shadow_params.z));
+        // Where the visible receivers land in the map
+        glm::vec3 uv_min(FLT_MAX), uv_max(-FLT_MAX);
+        int behind = 0;
+        for (auto const& p : _receiver_points) {
+            glm::vec4 const clip = vp * glm::vec4(p, 1.f);
+            if (clip.w <= 0.f) {
+                ++behind;
+                continue;
+            }
+            glm::vec3 const uvz = glm::vec3(clip) / clip.w * 0.5f + 0.5f;
+            uv_min = glm::min(uv_min, uvz);
+            uv_max = glm::max(uv_max, uvz);
+        }
+        LOG_MSG(std::format("SHADOW DEBUG: {} receiver points ({} polygons), {} behind the light, "
+            "uv x [{:.3f}, {:.3f}] y [{:.3f}, {:.3f}] depth [{:.6f}, {:.6f}]",
+            _receiver_points.size(), _receiver_sizes.size(), behind,
+            uv_min.x, uv_max.x, uv_min.y, uv_max.y, uv_min.z, uv_max.z));
+
+        // Opaque depth: white = nothing, casters dark (stretched over their range)
+        glPixelStorei(GL_PACK_ALIGNMENT, 4);
+        glGetTextureSubImage(_shadow_depth, 0, 0, 0, layer, size, size, 1, GL_DEPTH_COMPONENT, GL_FLOAT,
+            static_cast<GLsizei>(texels.size() * sizeof(float)), texels.data());
+        float d_min = 1.f, d_max = 0.f;
+        size_t written = 0;
+        for (int i = 0; i < size * size; ++i) {
+            if (texels[i] < 1.f) {
+                d_min = std::min(d_min, texels[i]);
+                d_max = std::max(d_max, texels[i]);
+                ++written;
+            }
+        }
+        LOG_MSG(std::format("SHADOW DEBUG: depth layer: {} of {} texels written ({:.1f}%), depth [{:.6f}, {:.6f}]",
+            written, size * size, 100.0 * written / (static_cast<double>(size) * size), d_min, d_max));
+        std::vector<uint8_t> rgb(static_cast<size_t>(out) * out * 3);
+        for (int y = 0; y < out; ++y) {
+            for (int x = 0; x < out; ++x) {
+                float d = 1.f;
+                for (int by = 0; by < step; ++by)
+                    for (int bx = 0; bx < step; ++bx)
+                        d = std::min(d, texels[static_cast<size_t>(y * step + by) * size + x * step + bx]);
+                uint8_t const v = d >= 1.f ? 255 : static_cast<uint8_t>(
+                    220.f * (d_max > d_min ? (d - d_min) / (d_max - d_min) : 0.f));
+                size_t const i = (static_cast<size_t>(y) * out + x) * 3;
+                rgb[i] = rgb[i + 1] = rgb[i + 2] = v;
+            }
+        }
+        std::string const name = prefix + "_layer" + std::to_string(layer);
+        write_bmp(name + "_depth.bmp", out, out, rgb);
+
+        // Translucent casters: transmittance (rgb), and their distance (alpha)
+        if (_translucent_casters && layer < _shadow_color_layers) {
+            glGetTextureSubImage(_shadow_color, 0, 0, 0, layer, size, size, 1, GL_RGBA, GL_FLOAT,
+                static_cast<GLsizei>(texels.size() * sizeof(float)), texels.data());
+            std::vector<uint8_t> dist(rgb.size());
+            for (int y = 0; y < out; ++y) {
+                for (int x = 0; x < out; ++x) {
+                    float const* t = &texels[(static_cast<size_t>(y * step) * size + x * step) * 4];
+                    size_t const i = (static_cast<size_t>(y) * out + x) * 3;
+                    for (int c = 0; c < 3; ++c)
+                        rgb[i + c] = static_cast<uint8_t>(std::clamp(t[c], 0.f, 1.f) * 255.f);
+                    dist[i] = dist[i + 1] = dist[i + 2] = static_cast<uint8_t>(std::clamp(t[3], 0.f, 1.f) * 255.f);
+                }
+            }
+            write_bmp(name + "_transmittance.bmp", out, out, rgb);
+            write_bmp(name + "_translucent_distance.bmp", out, out, dist);
+        }
+        LOG_MSG("SHADOW DEBUG: written " + name + "_*.bmp (in the working directory)");
+    }
+    if (GLenum const error = glGetError(); error != GL_NO_ERROR)
+        LOG_MSG(std::format("SHADOW DEBUG: GL error 0x{:X} while dumping", error));
+}
+
 // Layers are only (re)allocated when more are needed or the size changed,
 // and the transmittance only when there are translucent casters.
 void SceneRenderer::_allocateShadowMaps(int layers)
@@ -1252,6 +1486,29 @@ void SceneRenderer::_renderShadowMaps()
     GLint const loc_pass = shader.getUniformLocation("u_Pass");
     GLint const loc_light = shader.getUniformLocation("u_LightPosRadius");
 
+    // DEBUG (pottery ceiling): GL state the pass inherits, logged when it
+    // changes, then set as the pass needs it (depth writes need the test)
+    GLboolean const prev_depth_test = glIsEnabled(GL_DEPTH_TEST);
+    GLboolean const prev_cull = glIsEnabled(GL_CULL_FACE);
+    GLboolean const prev_scissor = glIsEnabled(GL_SCISSOR_TEST);
+    GLint depth_func = GL_LESS;
+    glGetIntegerv(GL_DEPTH_FUNC, &depth_func);
+    {
+        GLboolean depth_mask = GL_FALSE;
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask);
+        std::string const state = std::format("depth test {}, depth func 0x{:X}, depth mask {}, cull {}, scissor {}",
+            prev_depth_test != 0, depth_func, depth_mask != 0, prev_cull != 0, prev_scissor != 0);
+        static std::string last_state;
+        if (state != last_state) {
+            last_state = state;
+            LOG_MSG("SHADOW DEBUG: shadow pass GL state: " + state);
+        }
+    }
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);
+
     glBindFramebuffer(GL_FRAMEBUFFER, _shadow_fbo);
     glViewport(0, 0, _shadow_size, _shadow_size);
     if (!_translucent_casters) {
@@ -1271,10 +1528,10 @@ void SceneRenderer::_renderShadowMaps()
         glUniformMatrix4fv(loc_vp, 1, GL_FALSE, &light.shadow_vp[0][0]);
         glUniform4fv(loc_light, 1, &light.position_radius.x);
 
-        // Opaque depth
+        // Opaque depth (the clear obeys the depth mask)
+        glDepthMask(GL_TRUE);
         glClearBufferfv(GL_DEPTH, 0, &far_depth);
         glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-        glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
         glUniform1i(loc_pass, 0);
         _drawBatches(shader);
@@ -1301,14 +1558,288 @@ void SceneRenderer::_renderShadowMaps()
         _drawBatches(shader);
     }
 
-    // Window's default state (see SSS::GL::Window)
+    // Window's default state (see SSS::GL::Window), and what was changed
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDepthMask(GL_TRUE);
+    glDepthFunc(static_cast<GLenum>(depth_func));
+    if (!prev_depth_test)
+        glDisable(GL_DEPTH_TEST);
+    if (prev_cull)
+        glEnable(GL_CULL_FACE);
+    if (prev_scissor)
+        glEnable(GL_SCISSOR_TEST);
     glEnable(GL_BLEND);
     glBlendEquation(GL_FUNC_ADD);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
     glViewport(prev_viewport.x, prev_viewport.y, prev_viewport.z, prev_viewport.w);
+}
+
+// The occlusion map of a halo is a perspective view from the camera's eye
+// (perspective: its position; orthographic: the light's spot on the camera's
+// plane) toward the light, whose square frame holds the cone tangent to the
+// light's disc. Its far plane stops at the disc: planes at the light (e.g. a
+// particle the light follows) don't hide it.
+void SceneRenderer::_prepareHalos()
+{
+    _halos.clear();
+    _occluded_halos = 0;
+    if (!camera)
+        return;
+    glm::mat4 const view = camera->getView();
+    glm::mat4 const inv_view = glm::inverse(view);
+    bool const perspective = camera->getProjectionType() == SSS::GL::Camera::Projection::Perspective;
+    float const z_near = std::max(camera->getZNear(), 1e-3f);
+    glm::vec3 const cam_up = glm::normalize(glm::vec3(inv_view[1]));
+    glm::vec3 const cam_back = glm::normalize(glm::vec3(inv_view[2]));
+
+    for (auto const& light : lights) {
+        if (_halos.size() >= static_cast<size_t>(max_halos))
+            break;
+        if (!light || !light->enabled || !light->halo || light->halo_size <= 0.f
+            || light->intensity * light->halo_intensity <= 0.f)
+            continue;
+        // The camera looks down -z
+        glm::vec3 const c(view * glm::vec4(light->position, 1.f));
+        if (c.z >= (perspective ? -z_near : -1e-3f))
+            continue;
+        // In the scene: hidden texel by texel by the depth test, no map
+        if (!light->halo_on_top) {
+            _halos.push_back({ light.get(), glm::mat4(1.f), glm::vec4(light->position, 0.f), -1 });
+            continue;
+        }
+        glm::vec3 const eye = perspective ? glm::vec3(inv_view[3])
+            : glm::vec3(inv_view * glm::vec4(c.x, c.y, 0.f, 1.f));
+        glm::vec3 const to_light = light->position - eye;
+        float const dist = glm::length(to_light);
+        if (dist <= 1e-3f)
+            continue;
+        float const radius = std::min(light->size > 0.f ? light->size : light->halo_size / 20.f, dist * 0.5f);
+        float const z_far = dist - radius;
+        float const near_plane = std::clamp(perspective ? z_near : z_far * 1e-3f, z_far * 1e-4f, z_far * 0.5f);
+        glm::vec3 const up = std::abs(glm::dot(to_light / dist, cam_up)) < 0.99f ? cam_up : cam_back;
+        glm::mat4 const occlusion_view = glm::lookAt(eye, light->position, up);
+        glm::mat4 const occlusion_proj = glm::perspective(2.f * std::asin(radius / dist), 1.f, near_plane, z_far);
+        _halos.push_back({ light.get(), occlusion_proj * occlusion_view, glm::vec4(light->position, dist),
+            _occluded_halos++ });
+    }
+}
+
+// Same passes as _renderShadowMaps, from the camera toward each halo light,
+// every plane casting: 0. opaque depth, 1. translucent transmittance (always:
+// the map is tiny). The VAO must be bound, the SSBOs uploaded and the batches
+// built.
+void SceneRenderer::_renderHaloOcclusion()
+{
+    if (_occluded_halos == 0 || !_shadow_shaders.update())
+        return;
+    int const layers = _occluded_halos;
+    int const size = halo_occlusion_size;
+    if (_halo_fbo == 0) {
+        glGenFramebuffers(1, &_halo_fbo);
+        glGenTextures(1, &_halo_depth);
+        glGenTextures(1, &_halo_color);
+    }
+    if (layers > _halo_layers) {
+        _halo_layers = layers;
+        auto const set_params = []() {
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        };
+        glBindTexture(GL_TEXTURE_2D_ARRAY, _halo_depth);
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT24, size, size, layers,
+            0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+        set_params();
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, _halo_color);
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA16F, size, size, layers,
+            0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+        set_params();
+        glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    }
+
+    // Saved state, restored below
+    GLint prev_fbo = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_fbo);
+    glm::ivec4 prev_viewport;
+    glGetIntegerv(GL_VIEWPORT, &prev_viewport.x);
+    GLboolean const prev_depth_test = glIsEnabled(GL_DEPTH_TEST);
+    GLboolean const prev_cull = glIsEnabled(GL_CULL_FACE);
+    GLboolean const prev_scissor = glIsEnabled(GL_SCISSOR_TEST);
+    GLint depth_func = GL_LESS;
+    glGetIntegerv(GL_DEPTH_FUNC, &depth_func);
+
+    // The programs are shared: u_AllCasters is set back to 0 below
+    SSS::GL::Shaders* const mesh_shader = !_mesh_draws.empty() && _shadow_mesh_shaders.update()
+        ? _shadow_mesh_shaders.shaders.get() : nullptr;
+    if (mesh_shader) {
+        mesh_shader->use();
+        _setTextureUnits(*mesh_shader);
+        glUniform1i(mesh_shader->getUniformLocation("u_Pass"), 0);
+        glUniform1i(mesh_shader->getUniformLocation("u_AllCasters"), 1);
+    }
+    auto& shader = *_shadow_shaders.shaders;
+    shader.use();
+    _setTextureUnits(shader);
+    GLint const loc_vp = shader.getUniformLocation("u_VP");
+    GLint const loc_pass = shader.getUniformLocation("u_Pass");
+    GLint const loc_light = shader.getUniformLocation("u_LightPosRadius");
+    GLint const loc_all = shader.getUniformLocation("u_AllCasters");
+    glUniform1i(loc_all, 1);
+
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_FRAMEBUFFER, _halo_fbo);
+    glViewport(0, 0, size, size);
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    static constexpr GLfloat white[4] = { 1.f, 1.f, 1.f, 1.f };
+    static constexpr GLfloat far_depth = 1.f;
+
+    for (Halo const& halo : _halos) {
+        GLint const layer = halo.layer;
+        if (layer < 0)
+            continue;
+        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, _halo_depth, 0, layer);
+        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, _halo_color, 0, layer);
+        glUniformMatrix4fv(loc_vp, 1, GL_FALSE, &halo.occlusion_vp[0][0]);
+        glUniform4fv(loc_light, 1, &halo.light_pos_dist.x);
+
+        // Opaque depth
+        glDepthMask(GL_TRUE);
+        glClearBufferfv(GL_DEPTH, 0, &far_depth);
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glDisable(GL_BLEND);
+        glUniform1i(loc_pass, 0);
+        _drawBatches(shader);
+        if (mesh_shader) {
+            mesh_shader->use();
+            glUniformMatrix4fv(mesh_shader->getUniformLocation("u_VP"), 1, GL_FALSE, &halo.occlusion_vp[0][0]);
+            glUniform4fv(mesh_shader->getUniformLocation("u_LightPosRadius"), 1, &halo.light_pos_dist.x);
+            _drawMeshes(*mesh_shader, true);
+            shader.use();
+            _vao.bind();
+        }
+
+        // Translucent transmittance, behind nothing opaque
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glClearBufferfv(GL_COLOR, 0, white);
+        glDepthMask(GL_FALSE);
+        glEnable(GL_BLEND);
+        glBlendEquationSeparate(GL_FUNC_ADD, GL_MIN);
+        glBlendFuncSeparate(GL_ZERO, GL_SRC_COLOR, GL_ONE, GL_ONE);
+        glUniform1i(loc_pass, 1);
+        _drawBatches(shader);
+    }
+
+    glUniform1i(loc_all, 0);
+    if (mesh_shader) {
+        mesh_shader->use();
+        glUniform1i(mesh_shader->getUniformLocation("u_AllCasters"), 0);
+        shader.use();
+    }
+    // Window's default state (see SSS::GL::Window), and what was changed
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthMask(GL_TRUE);
+    glDepthFunc(static_cast<GLenum>(depth_func));
+    if (!prev_depth_test)
+        glDisable(GL_DEPTH_TEST);
+    if (prev_cull)
+        glEnable(GL_CULL_FACE);
+    if (prev_scissor)
+        glEnable(GL_SCISSOR_TEST);
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
+    glViewport(prev_viewport.x, prev_viewport.y, prev_viewport.z, prev_viewport.w);
+}
+
+void SceneRenderer::_drawHalos(GLint shadow_unit, bool on_top)
+{
+    bool any = false;
+    for (Halo const& halo : _halos)
+        any = any || halo.light->halo_on_top == on_top;
+    if (!any || !camera || (on_top && _halo_layers == 0) || !_halo_shaders.update())
+        return;
+    if (_halo_vao == 0)
+        glGenVertexArrays(1, &_halo_vao);
+
+    auto& shader = *_halo_shaders.shaders;
+    shader.use();
+    glm::mat4 const vp = lensVP(*camera);
+    glm::mat4 const inv_view = glm::inverse(camera->getView());
+    glm::vec3 const right = glm::normalize(glm::vec3(inv_view[0]));
+    glm::vec3 const up = glm::normalize(glm::vec3(inv_view[1]));
+    glUniformMatrix4fv(shader.getUniformLocation("u_VP"), 1, GL_FALSE, &vp[0][0]);
+    glUniform3fv(shader.getUniformLocation("u_CamRight"), 1, &right.x);
+    glUniform3fv(shader.getUniformLocation("u_CamUp"), 1, &up.x);
+    glUniform1i(shader.getUniformLocation("u_OnTop"), on_top ? 1 : 0);
+    glUniform1i(shader.getUniformLocation("u_Texture"), 0);
+    if (on_top) {
+        glUniform1i(shader.getUniformLocation("u_OcclusionDepth"), shadow_unit);
+        glUniform1i(shader.getUniformLocation("u_OcclusionColor"), shadow_unit + 1);
+        glActiveTexture(GL_TEXTURE0 + shadow_unit);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, _halo_depth);
+        glActiveTexture(GL_TEXTURE0 + shadow_unit + 1);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, _halo_color);
+    }
+    else {
+        // Not read, but kept on array textures sampled without comparison:
+        // the shadow maps stay bound for the translucent pass
+        glUniform1i(shader.getUniformLocation("u_OcclusionDepth"), shadow_unit + 2);
+        glUniform1i(shader.getUniformLocation("u_OcclusionColor"), shadow_unit + 1);
+    }
+    GLint const loc_light = shader.getUniformLocation("u_LightPosSize");
+    GLint const loc_layer = shader.getUniformLocation("u_OcclusionLayer");
+    GLint const loc_color = shader.getUniformLocation("u_Color");
+    GLint const loc_core = shader.getUniformLocation("u_Core");
+    GLint const loc_use_texture = shader.getUniformLocation("u_UseTexture");
+
+    // Added, behind what's opaque (in the scene) or over everything (on top)
+    GLboolean const prev_depth_test = glIsEnabled(GL_DEPTH_TEST);
+    if (on_top)
+        glDisable(GL_DEPTH_TEST);
+    else {
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LESS);
+    }
+    glDepthMask(GL_FALSE);
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_ONE, GL_ONE);
+    glBindVertexArray(_halo_vao);
+
+    for (Halo const& halo : _halos) {
+        PointLight const& light = *halo.light;
+        if (light.halo_on_top != on_top)
+            continue;
+        glm::vec4 const pos_size(light.position, light.halo_size);
+        glm::vec3 const color = glm::max(light.color * light.halo_color, glm::vec3(0.f))
+            * (light.intensity * light.halo_intensity);
+        glUniform4fv(loc_light, 1, &pos_size.x);
+        glUniform1i(loc_layer, halo.layer);
+        glUniform3fv(loc_color, 1, &color.x);
+        glUniform1f(loc_core, std::clamp(light.halo_core, 0.f, 1.f));
+        glUniform1i(loc_use_texture, light.halo_texture ? 1 : 0);
+        if (light.halo_texture) {
+            glActiveTexture(GL_TEXTURE0);
+            light.halo_texture->bind();
+        }
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+
+    // Window's default state (see SSS::GL::Window)
+    glBindVertexArray(0);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_TRUE);
+    if (prev_depth_test)
+        glEnable(GL_DEPTH_TEST);
+    else
+        glDisable(GL_DEPTH_TEST);
 }
 
 // Same VAO & instance VBOs as PlaneRenderer::render(), with the lit shader.
@@ -1325,6 +1856,7 @@ void SceneRenderer::_renderLit(SSS::GL::Shaders& shader)
     // Before the lights: the meshes' bounds fit the shadow maps
     _buildBatches();
     _cullLights(viewport);
+    _prepareHalos();
     upload_ssbo(_ssbos[0], 1, _gpu_instances);
     upload_ssbo(_ssbos[1], 2, _gpu_lights);
     upload_ssbo(_ssbos[2], 3, _tile_ranges);
@@ -1334,8 +1866,9 @@ void SceneRenderer::_renderLit(SSS::GL::Shaders& shader)
     _vao.bind();
     _updateVBOs();
     _renderShadowMaps();
+    _renderHaloOcclusion();
 
-    glm::mat4 const vp = camera ? camera->getVP() : glm::mat4(1);
+    glm::mat4 const vp = camera ? lensVP(*camera) : glm::mat4(1);
     glm::vec3 const ambient_lin = to_linear(ambient);
     // Distance along the view axis = -(view * p).z: the view's third row, negated
     glm::mat4 const view = camera ? camera->getView() : glm::mat4(1);
@@ -1346,7 +1879,7 @@ void SceneRenderer::_renderLit(SSS::GL::Shaders& shader)
     glm::vec4 const focus(current_focus.x, current_focus.y,
         depth_of_field || dialog_blur_amount > 0.f ? std::max(focus_blur, 0.f) : 0.f,
         std::max(focus_max_blur, 0.f));
-    glm::mat4 const proj = camera ? camera->getProjection() : glm::mat4(1);
+    glm::mat4 const proj = camera ? lensProjection(*camera) : glm::mat4(1);
     // Shadow maps on the first reserved units, gradient atlas on the last one
     GLint const shadow_unit = static_cast<GLint>(
         SSS::GL::Window::maxGLSLTextureUnits() - reserved_texture_units);
@@ -1401,6 +1934,10 @@ void SceneRenderer::_renderLit(SSS::GL::Shaders& shader)
         shader.use();
         _vao.bind();
     }
+    // Halos in the scene: behind the opaque texels, under the translucent ones
+    _drawHalos(shadow_unit, false);
+    shader.use();
+    _vao.bind();
     // Translucent ones, back to front, blended over the opaque ones
     glEnable(GL_BLEND);
     glDepthMask(GL_FALSE);
@@ -1419,6 +1956,8 @@ void SceneRenderer::_renderLit(SSS::GL::Shaders& shader)
     glDepthMask(GL_TRUE);
     glBindSampler(shadow_unit + 2, 0);
     _vao.unbind();
+    // Glares over the finished scene
+    _drawHalos(shadow_unit, true);
     glActiveTexture(GL_TEXTURE0);
 }
 
@@ -1447,6 +1986,7 @@ void SceneRenderer::warmUpShaders()
     _shadow_shaders.update();
     _lit_mesh_shaders.update();
     _shadow_mesh_shaders.update();
+    _halo_shaders.update();
 }
 
 void SceneRenderer::pause()
