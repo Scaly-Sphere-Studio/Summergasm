@@ -6,6 +6,7 @@
 #include "Settings.hpp"
 #include "SignalManager.hpp"
 #include "Transition.hpp"
+#include "Painter.hpp"
 #include "CameraLens.hpp"
 #include "renpy/RenpyParser.h"
 
@@ -1492,6 +1493,36 @@ bool setup_lua()
     scene_renderer["removeMesh"] = [](SceneRenderer& ren, std::shared_ptr<FoldingMap> const& mesh) {
         ren.removeMesh(mesh);
     };
+
+    // Paint-to-reveal of a texture, see Painter.hpp
+    // Painter.new(target, brush, size, color, lifetime, floor): textures
+    // (target & brush), size in pixels of the target (square), color: vec3
+    auto painter = lua.new_usertype<Painter>("Painter", sol::factories(
+        [](GL::Texture* target, GL::Texture* brush, int size, glm::vec3 color, float lifetime, float floor) {
+            return Painter::create(GL::Texture::get(target), GL::Texture::get(brush), size, color, lifetime, floor);
+        }));
+    // The shown result: a texture, e.g. GL.Plane.new(painter.texture)
+    painter["texture"] = sol::readonly_property(&Painter::getTexture);
+    painter["color"] = sol::property(&Painter::getColor, &Painter::setColor);
+    painter["radius"] = sol::property(&Painter::getRadius, &Painter::setRadius);
+    painter["setSpacing"] = &Painter::setSpacing;
+    // Pen state for the stamps pushed from now on: size (times radius) &
+    // strength (0-1), both 1 by default
+    painter["stamp_scale"] = sol::property(&Painter::getStampScale, &Painter::setStampScale);
+    painter["stamp_strength"] = sol::property(&Painter::getStampStrength, &Painter::setStampStrength);
+    painter["setNightTint"] = &Painter::setNightTint;
+    // Plane's translation & scaling
+    painter["setSurface"] = &Painter::setSurface;
+    // Plane's rotation (degrees), none by default
+    painter["setSurfaceRotation"] = &Painter::setSurfaceRotation;
+    painter["pushPoint"] = &Painter::pushPoint;
+    painter["pushSegment"] = &Painter::pushSegment;
+    // stroke(camera, cursor_x, cursor_y, window_w, window_h, down): user input
+    painter["stroke"] = &Painter::stroke;
+    painter["lift"] = &Painter::lift;
+    painter["update"] = &Painter::update;
+    painter["reset"] = &Painter::reset;
+    painter["points"] = sol::readonly_property(&Painter::getPointCount);
 
     // City map over the scene (M key), see MapOverlay.hpp
     sol::table map_overlay = lua.create_named_table("map_overlay");
