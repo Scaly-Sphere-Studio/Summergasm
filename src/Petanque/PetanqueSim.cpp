@@ -252,7 +252,7 @@ namespace Petanque {
             if (write) {
                 float const depth = s0.props.softness * energy * params.crater_scale * b.mods.crater;
                 if (depth > 1e-4f)
-                    _terrain->stampCrater(b.p.x, b.p.y, b.r * 1.4f, std::min(depth, b.r * 0.5f), 0.35f);
+                    _terrain->stampCrater(b.p.x, b.p.y, b.r * 1.4f, std::min(depth, b.r * 0.35f), 0.22f);
                 if (first && b.mods.paint_material >= 0 && b.mods.paint_radius > 0.f)
                     _terrain->paintCircle(b.mods.paint_material, b.p.x, b.p.y, b.mods.paint_radius, 1.f, 0.5f);
             }
@@ -333,8 +333,10 @@ namespace Petanque {
         b.v = glm::vec3(vxy, 0.f);
         if (write && params.trail_disturb > 0.f) {
             b.trail_acc += new_speed * h;
-            if (b.trail_acc > 0.03f) {
-                _terrain->disturb(b.p.x, b.p.y, b.r * 0.9f, params.trail_disturb * b.trail_acc
+            if (b.trail_acc > 0.03f && new_speed > 1e-4f) {
+                // Behind the ball: it doesn't roll on its own trail
+                glm::vec2 const back = glm::vec2(b.p) - vxy / new_speed * (b.r * 1.3f);
+                _terrain->disturb(back.x, back.y, b.r * 0.9f, params.trail_disturb * b.trail_acc
                     * std::clamp(s0.props.softness / 0.003f, 0.2f, 3.f));
                 b.trail_acc = 0.f;
             }

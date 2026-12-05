@@ -125,6 +125,8 @@ petanque_config = {
     },
     -- Terrain of each mène: "random" (a preset at random) or "keep"
     terrain_per_mene = "random",
+    -- Craters & trails heal at this rate (per second, 0: they stay all mène)
+    terrain_relax = 0.0,
 
     -- Teams: 1 is the player's, 2 the AI's. Roles: pointeur (points),
     -- milieu, tireur (shoots). Perks: see perks below.

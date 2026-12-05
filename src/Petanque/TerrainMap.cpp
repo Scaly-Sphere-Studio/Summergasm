@@ -1,6 +1,7 @@
 #include "Petanque/TerrainMap.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace Petanque {
@@ -473,6 +474,7 @@ namespace Petanque {
 
     void TerrainMap::update()
     {
+        auto const start = std::chrono::steady_clock::now();
         if (_loadSwatches())
             _markAllDirty();
         if (_dirty_x0 < _dirty_x1 && _dirty_y0 < _dirty_y1) {
@@ -484,5 +486,6 @@ namespace Petanque {
             _texture->editRawPixels(_pixels.data(), _tex_w, _tex_h);
             _upload = false;
         }
+        _update_ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
     }
 }

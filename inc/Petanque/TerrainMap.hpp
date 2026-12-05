@@ -115,9 +115,11 @@ namespace Petanque {
         void update();
         // Light direction for the height shading (court x, y; z up)
         glm::vec3 light_dir{ -0.5f, 0.6f, 0.62f };
+        // Time the last update() took (milliseconds), to watch its cost
+        inline float getUpdateMs() const noexcept { return _update_ms; };
         // Strength of the slope shading & of the disturbance darkening
-        float height_shade{ 3.f };
-        float disturb_shade{ 0.25f };
+        float height_shade{ 2.2f };
+        float disturb_shade{ 0.35f };
         // A custom image for a material (its CPU pixels, tiled over the
         // court every tile meters) instead of the procedural grain. nullptr:
         // back to the grain. Read once loaded (see update()).
@@ -145,6 +147,7 @@ namespace Petanque {
         // Texel rect to recompose [x0, x1) x [y0, y1), empty if x0 >= x1
         int _dirty_x0{ 0 }, _dirty_y0{ 0 }, _dirty_x1{ 0 }, _dirty_y1{ 0 };
         bool _upload{ false };
+        float _update_ms{ 0.f };
         void _markDirty(float x0, float y0, float x1, float y1);
         void _markAllDirty();
         void _compose(int x0, int y0, int x1, int y1);

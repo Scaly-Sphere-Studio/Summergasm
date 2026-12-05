@@ -268,6 +268,8 @@ void petanque_setup_lua(sol::state& lua)
         return std::make_tuple(w.x, w.y, w.z, w.w);
     };
     terrain["update"] = &TerrainMap::update;
+    // Milliseconds the last update took (recompose + upload)
+    terrain["update_ms"] = sol::readonly_property(&TerrainMap::getUpdateMs);
 
     // Court physics, see Petanque/PetanqueSim.hpp
     auto sim = lua.new_usertype<PetanqueSim>("PetanqueSim", sol::factories(

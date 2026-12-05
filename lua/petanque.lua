@@ -380,6 +380,13 @@ then
         print("petanque: terrain " .. C.terrain_presets[ptq_preset_index].name)
     end
 
+    -- Ground healing (optional): applied once a second, it recomposes the
+    -- whole texture
+    if ((C.terrain_relax or 0) > 0)
+    then
+        ptq.relax_t = (ptq.relax_t or 0) + sdt
+        if (ptq.relax_t >= 1) then terrain:relax(C.terrain_relax, ptq.relax_t) ptq.relax_t = 0 end
+    end
     ptq_sync_balls(sdt)
     terrain:update()
     ptq_view_update(sdt, ww, wh)

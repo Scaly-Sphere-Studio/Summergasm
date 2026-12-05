@@ -495,6 +495,7 @@ Created with `PointLight.new()`, added with `SceneRenderer:addLight()`. Distance
 | `:resetHeight` / `:relax` | / `rate, dt` | Flat & untouched again / heal over time |
 | `:height`, `:dominant`, `:disturbance`, `:weights` | `x, y` | Ground at a point (`weights`: 4 values, sum 1) |
 | `:update` | | Recompose what changed & upload. Every frame |
+| `.update_ms` | *read-only* | Time the last `update` took (milliseconds) |
 
 #### `PetanqueSim`
 

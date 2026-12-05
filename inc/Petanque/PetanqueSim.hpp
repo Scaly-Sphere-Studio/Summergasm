@@ -89,7 +89,7 @@ namespace Petanque {
         // Landing craters: depth = softness * energy * crater_scale (0: none)
         float crater_scale{ 1.f };
         // Disturbance left by rolling, per meter (0: none)
-        float trail_disturb{ 0.15f };
+        float trail_disturb{ 2.0f };
         // Steering: authority exp(-t / steer_tau) since thrown, 0 under
         // steer_cutoff; accelerations at full authority & input
         float steer_tau{ 0.6f };

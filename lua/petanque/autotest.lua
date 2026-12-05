@@ -574,6 +574,82 @@ function tests.m6 ()
     log("done")
 end
 
+-- M7: the ground keeps the marks of the throws and they change later rolls
+function tests.m7 ()
+    local C = petanque_config
+    ptq.autopilot = true
+    wait(0.3)
+    G.state = "test"
+    if (ptq_intro_stop ~= nil) then ptq_intro_stop() end
+    sim:place(cochonnet.id, 9.3, 1.4)
+    local function roll (y0, speed)
+        local b = ptq_new_ball("boule", 1, 1)
+        sim:throw(b.id, C.circle_x, y0, b.r, 0, speed, 0, 0)
+        wait_settled()
+        local x, y = ball_pos(b)
+        ptq_remove_ball(b)
+        return x, y
+    end
+    -- Cost of a full recompose & of a crater's
+    terrain:fill(TerrainMap.DIRT)
+    terrain:update()
+    local full_ms = terrain.update_ms
+    terrain:stampCrater(5, 0, 0.09, 0.02, 0.22)
+    terrain:update()
+    local crater_ms = terrain.update_ms
+    log("terrain:update full %.2f ms, after a crater %.2f ms", full_ms, crater_ms)
+    check(crater_ms < full_ms and crater_ms < 4, "a crater recomposes only its rect (cheap)")
+
+    -- A fresh crater deflects / slows a later boule rolling through it
+    terrain:fill(TerrainMap.DIRT)
+    local ax, ay = roll(0.04, 3.0)
+    terrain:fill(TerrainMap.DIRT)
+    terrain:stampCrater(3.5, 0.0, 0.09, 0.02, 0.22)
+    local bx, by = roll(0.04, 3.0)
+    log("roll on flat dirt stops (%.3f, %.3f), through a crater (%.3f, %.3f)", ax, ay, bx, by)
+    check(math.abs(bx - ax) > 0.1 or math.abs(by - ay) > 0.03, "a crater deflects or slows the next boule")
+
+    -- A plombée digs a crater where it lands, a roll leaves a trail
+    terrain:fill(TerrainMap.DIRT)
+    local b = ptq_new_ball("boule", 1, 1)
+    ptq_throw_execute(b, 0, ptq_throw_speed(0.7, 3), 3, 0, false)
+    local land
+    while (land == nil and not sim:isSettled()) do
+        for _, e in ipairs(ptq.events) do if (e.type == "land" and e.id == b.id) then land = e end end
+        coroutine.yield()
+    end
+    wait_settled()
+    local depth = land and terrain:height(land.x, land.y) or 0
+    log("plombée landed at (%.2f, %.2f), ground there %.4f m", land and land.x or 0, land and land.y or 0, depth)
+    check(depth < -0.004, "plombée leaves a crater")
+    ptq_remove_ball(b)
+    terrain:fill(TerrainMap.DIRT)
+    roll(0, 2.5)
+    check(terrain:disturbance(2.5, 0) > 0.01, "a rolling boule leaves a trail (disturbed ground)")
+    -- Sand: the boule sinks in where it stops
+    terrain:fill(TerrainMap.SAND)
+    local sx, sy = roll(0, 2.0)
+    log("sand: stopped at (%.2f, %.2f), ground %.4f m", sx, sy, terrain:height(sx, sy))
+    check(terrain:height(sx, sy) < -0.001, "a boule stopping in sand sinks in")
+    -- Healing
+    terrain:fill(TerrainMap.DIRT)
+    terrain:stampCrater(5, 0, 0.09, 0.02, 0.22)
+    local h0 = terrain:height(5, 0)
+    terrain:relax(1.0, 2.0)
+    check(math.abs(terrain:height(5, 0)) < math.abs(h0) * 0.2, "relax heals the ground")
+
+    -- Marks of a few throws
+    ptq_apply_preset("Mixte", 5)
+    for k = 1, 5 do
+        local ball = ptq_new_ball("boule", 1 + k % 2, 1)
+        ptq_throw_execute(ball, -6 + k * 2.5, ptq_throw_speed(0.55 + 0.05 * k, 1 + k % 3), 1 + k % 3, 0, false)
+        wait_settled()
+    end
+    wait(C.coch_view.hold + C.coch_view.expand_time + 0.4)
+    shot("m7_marks")
+    log("done")
+end
+
 co = coroutine.create(tests[test] or function () log("unknown test %s", tostring(test)) end)
 
 function petanque_autotest_step (dt)
