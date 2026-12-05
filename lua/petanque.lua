@@ -50,7 +50,8 @@ then
     -- Terrain & physics
     terrain = TerrainMap.new(C.cells_x, C.cells_y, L, W, C.display_scale)
     for id, fields in pairs(C.materials) do terrain:setMaterial(id, fields) end
-    terrain:fill(TerrainMap.DIRT)
+    ptq_require("terrain")
+    _, ptq_preset_index = ptq_apply_preset(C.default_preset, 1)
     terrain:update()
     sim = PetanqueSim.new(terrain)
     sim:setParams(C.sim)
@@ -241,7 +242,7 @@ then
         fmt.has_outline = true
         hint_area:setFmt(fmt)
     end
-    hint_area.string = "Glisser puis relâcher : lancer  -  R : nouvelle boule"
+    hint_area.string = "Glisser puis relâcher : lancer  -  R : nouvelle boule  -  T : terrain"
     hint = GL.Plane.new(hint_area)
     hint_h = 36
     hint.scaling = vec3.new(hint_h, hint_h, 1)
@@ -389,6 +390,15 @@ then
     if (window:keyIsPressed(GL.KEY_R) and (b == nil or sim:phase(b.id) ~= "hand"))
     then
         ptq_next_boule()
+    end
+
+    -- Debug: T cycles the terrain presets
+    if (window:keyIsPressed(GL.KEY_T))
+    then
+        local n = #C.terrain_presets
+        ptq_preset_index = (ptq_preset_index or 0) % n + 1
+        ptq_apply_preset(ptq_preset_index, math.random(1, 100000))
+        print("petanque: terrain " .. C.terrain_presets[ptq_preset_index].name)
     end
 
     ptq_sync_balls(dt)

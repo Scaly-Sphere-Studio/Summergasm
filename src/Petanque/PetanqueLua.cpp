@@ -252,6 +252,7 @@ void petanque_setup_lua(sol::state& lua)
     };
     terrain["fill"] = &TerrainMap::fill;
     terrain["paintCircle"] = &TerrainMap::paintCircle;
+    terrain["paintRect"] = &TerrainMap::paintRect;
     terrain["paintNoise"] = [](TerrainMap& t, int id, float threshold, float scale, sol::optional<int> seed) {
         t.paintNoise(id, threshold, scale, static_cast<uint32_t>(seed.value_or(1)));
     };

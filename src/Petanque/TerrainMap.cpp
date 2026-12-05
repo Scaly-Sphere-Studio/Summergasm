@@ -58,9 +58,9 @@ namespace Petanque {
             { 0.66f, 0.62f, 0.56f }, { 0.38f, 0.35f, 0.31f }, 1.f);
         _materials[Sand] = make("sable", 0.16f, 1.6f, 0.05f, 0.85f, 0.01f, 0.004f, 0.08f, 0.5f,
             { 0.91f, 0.81f, 0.60f }, { 0.80f, 0.68f, 0.46f }, 0.25f);
-        _materials[Dirt] = make("terre", 0.06f, 0.1f, 0.30f, 0.25f, 0.02f, 0.0015f, 0.04f, 1.f,
+        _materials[Dirt] = make("terre", 0.06f, 0.1f, 0.30f, 0.25f, 0.006f, 0.0015f, 0.04f, 1.f,
             { 0.58f, 0.43f, 0.30f }, { 0.44f, 0.31f, 0.21f }, 0.45f);
-        _materials[Grass] = make("herbe", 0.11f, 0.5f, 0.15f, 0.50f, 0.04f, 0.0005f, 0.02f, 0.9f,
+        _materials[Grass] = make("herbe", 0.11f, 0.5f, 0.15f, 0.50f, 0.03f, 0.0005f, 0.02f, 0.9f,
             { 0.40f, 0.58f, 0.27f }, { 0.23f, 0.40f, 0.16f }, 0.7f);
 
         _cells.resize(static_cast<size_t>(_cells_x) * _cells_y);
@@ -233,6 +233,39 @@ namespace Petanque {
             }
         }
         _markDirty(x - radius, y - radius, x + radius, y + radius);
+    }
+
+    void TerrainMap::paintRect(int id, float x0, float y0, float x1, float y1, float strength, float feather)
+    {
+        if (id < 0 || id >= MaterialCount)
+            return;
+        if (x0 > x1) std::swap(x0, x1);
+        if (y0 > y1) std::swap(y0, y1);
+        strength = std::clamp(strength, 0.f, 1.f);
+        feather = std::max(feather, 1e-3f);
+        float const cw = _size_x / _cells_x, ch = _size_y / _cells_y;
+        for (int j = 0; j < _cells_y; ++j) {
+            float const cy = _size_y * 0.5f - (j + 0.5f) * ch;
+            if (cy < y0 || cy > y1)
+                continue;
+            for (int i = 0; i < _cells_x; ++i) {
+                float const cx = (i + 0.5f) * cw;
+                if (cx < x0 || cx > x1)
+                    continue;
+                float const inside = std::min({ cx - x0, x1 - cx, cy - y0, y1 - cy });
+                float const edge = std::clamp(inside / feather, 0.f, 1.f);
+                float const t = strength * edge * edge * (3.f - 2.f * edge);
+                Cell& c = _cell(i, j);
+                int sum = 0;
+                for (int m = 0; m < MaterialCount; ++m) {
+                    float const target = m == id ? 255.f : 0.f;
+                    c.w[m] = static_cast<uint8_t>(std::lround(c.w[m] + (target - c.w[m]) * t));
+                    sum += c.w[m];
+                }
+                c.w[id] = static_cast<uint8_t>(std::clamp(c.w[id] + 255 - sum, 0, 255));
+            }
+        }
+        _markDirty(x0, y0, x1, y1);
     }
 
     void TerrainMap::paintNoise(int id, float threshold, float scale, uint32_t seed)

@@ -46,6 +46,7 @@ local tests = {}
 function tests.m1 ()
     local C = petanque_config
     ptq.autopilot = true
+    terrain:fill(TerrainMap.DIRT)
     wait(1.0)
     shot("m1_start")
     -- Roll the boule to stop next to the cochonnet: speed from the prediction
@@ -102,6 +103,55 @@ function tests.solver ()
         log("v %.2f -> stop (%.3f, %.3f) out %s landed %s", v, sx, sy, tostring(out), tostring(landed))
     end
     log("solve 5.7 -> %.3f", sim:solveSpeed(1, 0, r, 0, 0, 5.7, nil, "full"))
+end
+
+-- M2: materials change the roll; presets; live material edits
+function tests.m2 ()
+    local C = petanque_config
+    ptq.autopilot = true
+    sim:place(cochonnet.id, 9.3, 1.4)
+    if (ptq.current ~= nil) then ptq_remove_ball(ptq.current) end
+    ptq.current = nil
+    local names = { [TerrainMap.DIRT] = "terre", [TerrainMap.GRAVEL] = "gravier",
+        [TerrainMap.SAND] = "sable", [TerrainMap.GRASS] = "herbe" }
+    local results = {}
+    for _, mat in ipairs({ TerrainMap.DIRT, TerrainMap.GRAVEL, TerrainMap.SAND, TerrainMap.GRASS }) do
+        terrain:fill(mat)
+        local sum_x, sum_dev = 0, 0
+        for k = 1, 4 do
+            sim:seed(100 + k)
+            local b = ptq_new_ball("boule", 1, 1)
+            sim:throw(b.id, C.circle_x, 0, b.r, 0, 3.2, 0, 0)
+            wait_settled()
+            local x, y = ball_pos(b)
+            sum_x = sum_x + (x - C.circle_x)
+            sum_dev = sum_dev + math.abs(y)
+            ptq_remove_ball(b)
+        end
+        results[mat] = { dist = sum_x / 4, dev = sum_dev / 4 }
+        log("%s: mean distance %.2f m, mean lateral drift %.3f m", names[mat], results[mat].dist, results[mat].dev)
+    end
+    check(results[TerrainMap.SAND].dist < 0.6 * results[TerrainMap.DIRT].dist, "sand stops much sooner than dirt")
+    check(results[TerrainMap.GRAVEL].dev > 2 * results[TerrainMap.DIRT].dev, "gravel wobbles more than dirt")
+    check(results[TerrainMap.GRASS].dist < results[TerrainMap.DIRT].dist, "grass slower than dirt")
+    -- Live edit: stickier dirt
+    terrain:fill(TerrainMap.DIRT)
+    terrain:setMaterial(TerrainMap.DIRT, { roll_friction = 0.2 })
+    sim:seed(7)
+    local b = ptq_new_ball("boule", 1, 1)
+    sim:throw(b.id, C.circle_x, 0, b.r, 0, 3.2, 0, 0)
+    wait_settled()
+    local x = ball_pos(b)
+    log("sticky dirt: distance %.2f m", x - C.circle_x)
+    check(x - C.circle_x < 0.6 * results[TerrainMap.DIRT].dist, "setMaterial changes the roll live")
+    ptq_remove_ball(b)
+    terrain:setMaterial(TerrainMap.DIRT, { roll_friction = 0.06 })
+    for i, p in ipairs(C.terrain_presets) do
+        ptq_apply_preset(i, 3)
+        wait(0.3)
+        shot("m2_preset_" .. i)
+    end
+    log("done")
 end
 
 co = coroutine.create(tests[test] or function () log("unknown test %s", tostring(test)) end)

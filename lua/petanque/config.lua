@@ -41,6 +41,37 @@ petanque_config = {
         -- [TerrainMap.GRAVEL] = { roll_friction = 0.09 },
     },
 
+    -- Terrain presets (one picked per mène, T cycles them while testing).
+    -- Operations in order, positions as shares of the court (x: 0-1 along,
+    -- y: -0.5-0.5 across), material names as in TerrainMap (GRAVEL, SAND,
+    -- DIRT, GRASS):
+    --   { "fill", mat }
+    --   { "rect", mat, x0, y0, x1, y1, strength, feather (meters) }
+    --   { "circle", mat, x, y, radius (meters), strength, feather (share) }
+    --   { "noise", mat, threshold (0-1, higher: fewer patches), scale (per meter) }
+    terrain_presets = {
+        { name = "Terre battue", ops = {
+            { "fill", "DIRT" },
+            { "noise", "GRASS", 0.74, 0.55 },
+        } },
+        { name = "Gravier", ops = {
+            { "fill", "GRAVEL" },
+            { "rect", "SAND", 0.42, -0.5, 0.54, 0.5, 1, 0.25 },
+            { "noise", "GRASS", 0.76, 0.5 },
+        } },
+        { name = "Plage", ops = {
+            { "fill", "SAND" },
+            { "rect", "DIRT", 0.0, -0.14, 1.0, 0.14, 0.85, 0.35 },
+        } },
+        { name = "Mixte", ops = {
+            { "fill", "DIRT" },
+            { "rect", "GRAVEL", 0.3, -0.5, 0.65, 0.5, 1, 0.5 },
+            { "circle", "SAND", 0.82, -0.22, 0.75, 1, 0.4 },
+            { "noise", "GRASS", 0.72, 0.55 },
+        } },
+    },
+    default_preset = "Mixte",
+
     -- Throw input (slingshot drag on the court)
     throw = {
         -- Drag length (meters on the court) for full power

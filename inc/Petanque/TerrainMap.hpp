@@ -91,6 +91,9 @@ namespace Petanque {
         // Shifts the weights toward a material in a disc: strength 0-1 at
         // its center, feather: share of the radius fading out
         void paintCircle(int id, float x, float y, float radius, float strength, float feather);
+        // Shifts the weights toward a material in a rectangle (court meters),
+        // fading out over feather meters inside its edges
+        void paintRect(int id, float x0, float y0, float x1, float y1, float strength, float feather);
         // Patches of a material where a value noise (scale: patches per
         // meter) is over threshold (0-1), soft edges
         void paintNoise(int id, float threshold, float scale, uint32_t seed);

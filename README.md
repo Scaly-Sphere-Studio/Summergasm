@@ -488,6 +488,7 @@ Created with `PointLight.new()`, added with `SceneRenderer:addLight()`. Distance
 | `:setSwatch` | `id, texture \| path \| nil, tile` | An image tiled every `tile` meters instead of the material's grain |
 | `:fill` | `id` | Whole court of one material, flat |
 | `:paintCircle` | `id, x, y, radius, strength, feather` | Weights shifted toward a material in a disc |
+| `:paintRect` | `id, x0, y0, x1, y1, strength, feather` | Same in a rectangle, fading over `feather` meters inside its edges |
 | `:paintNoise` | `id, threshold, scale, [seed]` | Patches where a noise (`scale`: per meter) is over `threshold` |
 | `:stampCrater` | `x, y, radius, depth, rim` | Dent with a raised rim, ground disturbed |
 | `:disturb` | `x, y, radius, amount` | Disturbance added in a disc |
