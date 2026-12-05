@@ -70,11 +70,30 @@ then
     scene_main.depth_of_field = false
     scene_main.ambient = vec3.new(1, 1, 1)
 
-    -- Plane of the 3D scene, unshadowed
+    -- Cochonnet view: the same planes seen by a second camera (drawn into
+    -- a texture, see lua/petanque/views.lua)
+    cam_coch = GL.Camera.new()
+    cam_coch.proj_type = GL.Projection.Perspective
+    cam_coch.fov = C.coch_view.fov
+    cam_coch.z_near = 5
+    cam_coch.z_far = 20000
+    scene_coch = SceneRenderer.new(cam_coch)
+    scene_coch.depth_sort = true
+    scene_coch.shadows = false
+    scene_coch.depth_of_field = false
+    scene_coch.ambient = vec3.new(1, 1, 1)
+
+    -- Plane of the 3D scene (both views), unshadowed
     function ptq_add (plane)
-        scene_main:addPlane(plane)
-        scene_main:setCastShadow(plane, false)
+        for _, scene in ipairs({ scene_main, scene_coch }) do
+            scene:addPlane(plane)
+            scene:setCastShadow(plane, false)
+        end
         return plane
+    end
+    function ptq_remove (plane)
+        scene_main:removePlane(plane)
+        scene_coch:removePlane(plane)
     end
 
     -- Background (beyond the court) & ground
@@ -156,8 +175,8 @@ then
         return b
     end
     function ptq_remove_ball (b)
-        scene_main:removePlane(b.plane)
-        scene_main:removePlane(b.shadow)
+        ptq_remove(b.plane)
+        ptq_remove(b.shadow)
         sim:removeBall(b.id)
         balls[b.id] = nil
     end
@@ -258,6 +277,7 @@ then
         events = {},        -- log of the sim's events (debug, autotest)
     }
     ptq_require("throw")
+    ptq_require("views")
 
     -- M1: one cochonnet on the court, a boule in the hand
     cochonnet = ptq_new_ball("cochonnet")
@@ -297,6 +317,7 @@ then
     sim:step(dt)
     for _, e in ipairs(sim:pollEvents()) do
         table.insert(ptq.events, e)
+        ptq_view_event(e)
         if (e.type == "out")
         then
             print(string.format("petanque: ball %d out at (%.2f, %.2f)", e.id, e.x, e.y))
@@ -334,6 +355,7 @@ then
 
     ptq_sync_balls(dt)
     terrain:update()
+    ptq_view_update(dt, ww, wh)
 
     hint.translation = vec3.new(0, -wh / 2 + hint_h / 2 + 24, 0)
 

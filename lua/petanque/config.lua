@@ -103,6 +103,24 @@ petanque_config = {
         margin = 0.03,
     },
 
+    -- Cochonnet view: round inset (top right) growing over the window
+    -- when the thrown ball lands, the camera closing in as it nears the
+    -- cochonnet. Distances in meters, times in seconds.
+    coch_view = {
+        fov = 30,
+        texture_size = 512,     -- inset's texture (pixels)
+        max_texture = 1600,     -- when covering the window
+        inset_size = 300,       -- inset's diameter (pixels)
+        inset_margin = 24,
+        dist_still = 1.6,       -- camera distance while nothing rolls
+        dist_far = 3.0,         -- farthest while following the ball
+        dist_near = 0.45,       -- closest (ball right next to the cochonnet)
+        frame = 4.0,            -- distance per meter between ball & cochonnet
+        damping = 4,            -- camera smoothing (per second)
+        expand_time = 0.5,
+        hold = 1.2,             -- after everything stopped, before shrinking
+    },
+
     -- Look
     colors = {
         team = { 0x9fb3c8, 0xc9a477 },     -- boules of team 1 & 2

@@ -238,6 +238,52 @@ function tests.m3 ()
     log("done")
 end
 
+-- M4: cochonnet view inset, growing on landing, zoom, back
+function tests.m4 ()
+    local C = petanque_config
+    ptq.autopilot = true
+    terrain:fill(TerrainMap.DIRT)
+    sim:place(cochonnet.id, 6, 0.2)
+    if (ptq.current ~= nil) then ptq_remove_ball(ptq.current) end
+    ptq.current = nil
+    wait(0.8)
+    check(ptq_view.t == 0, "inset while nothing is thrown")
+    shot("m4_inset")
+    -- Demi-portée landing ~2 m short, rolling up to the cochonnet
+    local loft = 2
+    local ox, oy, oz = ptq_throw_origin(loft)
+    local angle = math.deg(math.atan(0.2 - oy, 6 - ox))
+    local dist = math.sqrt((6 - ox) ^ 2 + (0.2 - oy) ^ 2) - 0.25
+    local speed = sim:solveSpeed(ox, oy, oz, angle, C.lofts[loft].angle, dist, nil, "full")
+    local b = ptq_new_ball("boule", 1, 1)
+    ptq.current = b
+    ptq_throw_execute(b, angle, speed, loft, 0, false)
+    local landed_t, max_t, min_dist = nil, 0, 99
+    local t0 = elapsed
+    while (not sim:isSettled() or elapsed - t0 < 0.3) do
+        if (landed_t == nil and ptq_view.expanded) then landed_t = elapsed - t0 end
+        max_t = math.max(max_t, ptq_view.t)
+        if (ptq_view.expanded) then min_dist = math.min(min_dist, ptq_view.dist) end
+        if (ptq_view.t > 0.99 and not ptq.shot_rolling) then ptq.shot_rolling = true shot("m4_expanded_rolling") end
+        coroutine.yield()
+    end
+    log("view grew %.2f s after the throw, max t %.2f, closest camera %.2f m", landed_t or -1, max_t, min_dist)
+    check(landed_t ~= nil and max_t > 0.99, "view covers the window after landing")
+    check(min_dist < C.coch_view.dist_far * 0.6, "camera closes in near the cochonnet")
+    local bx, by = ball_pos(b)
+    local cx, cy = ball_pos(cochonnet)
+    local ww, wh = window:getDimensions()
+    local half = math.tan(math.rad(C.coch_view.fov / 2)) * ptq_view.dist * math.min(ww, wh) / math.sqrt(ww * ww + wh * wh)
+    log("ball-cochonnet %.2f m, half view %.2f m", math.sqrt((bx - cx) ^ 2 + (by - cy) ^ 2), half)
+    check(math.sqrt((bx - cx) ^ 2 + (by - cy) ^ 2) / 2 < half, "ball & cochonnet both in the view")
+    wait(0.4)
+    shot("m4_settled")
+    wait(C.coch_view.hold + C.coch_view.expand_time + 0.4)
+    check(ptq_view.t == 0 and not ptq_view.expanded, "view back to the inset after the hold")
+    shot("m4_back")
+    log("done")
+end
+
 co = coroutine.create(tests[test] or function () log("unknown test %s", tostring(test)) end)
 
 function petanque_autotest_step (dt)
