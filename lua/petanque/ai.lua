@@ -64,11 +64,14 @@ function ptq_ai_decide (G, team, rng, mods, plan, target, player)
     player = player or ptq_ai_choose_player(G, team, plan)
     local cx, cy = sim:getBall(cochonnet.id)
     local angle, speed, loft, out
+    -- Only the lofts of the player's role
+    local role = player and G.teams[team].players[player].role
+    local function fit (l) return ptq_loft_for_role(role, l) end
     if (plan == "shoot")
     then
         -- Carreau: land right on the boule (plombée)
         local tx, ty = sim:getBall(target.id)
-        loft = 3
+        loft = fit(3)
         angle, speed, out = solve(tx, ty, loft, "flight", mods)
     else
         -- Point: stop just short of the cochonnet. Sandy line: plombée,
@@ -83,9 +86,9 @@ function ptq_ai_decide (G, team, rng, mods, plan, target, player)
             local u = k / 9
             if (terrain:dominant(ox + dx * u, oy + dy * u) == TerrainMap.SAND) then sand = sand + 1 end
         end
-        loft = sand >= 2 and 3 or (rng() < 0.2 and 1 or 2)
+        loft = fit(sand >= 2 and 3 or (rng() < 0.2 and 1 or 2))
         angle, speed, out = solve(tx, ty, loft, "full", mods)
-        if (out) then loft = 3 angle, speed = solve(tx, ty, loft, "full", mods) end
+        if (out) then loft = fit(3) angle, speed = solve(tx, ty, loft, "full", mods) end
     end
     -- Skill: noise on the angle & the speed
     local s = skill()
@@ -108,6 +111,24 @@ function ptq_ai_cochonnet (rng)
     return angle + gaussian(rng) * s.angle_sigma, speed * (1 + gaussian(rng) * s.speed_sigma * 0.5), loft
 end
 
+-- The AI designates the next boule that scores, in the count: what it sees
+-- (the game's perceived order). Rarely it bluffs: it claims its own nearest
+-- boule while another team's is next. Returns ball, bluffed.
+function ptq_ai_pick (G, team, rng)
+    local rank = ptq_ranking(G, true)
+    if (#rank == 0) then return nil end
+    local first = rank[1]
+    local trait = C.teams[team] and C.teams[team].bluff
+    local p = trait or C.ai.bluff_p
+    if (first.team ~= team and rng() < p)
+    then
+        for _, e in ipairs(rank) do
+            if (e.team == team) then return e.ball, true end
+        end
+    end
+    return first.ball, false
+end
+
 -- Does the AI contest? (inside the window when the chance is worth it, the
 -- long shot only when the mène's points are big & it's the end)
 function ptq_ai_wants_contest (G, situation, at_end, rng)
@@ -115,6 +136,6 @@ function ptq_ai_wants_contest (G, situation, at_end, rng)
     if (p == nil) then return false end
     if (kind == "window") then return p >= C.ai.contest_min_chance end
     if (not at_end) then return false end
-    local _, points = ptq_score_mene(G)
+    local _, points = ptq_score_mene(G, true)
     return points >= 2 and rng() < 0.5
 end

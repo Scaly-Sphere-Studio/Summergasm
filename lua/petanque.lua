@@ -170,6 +170,9 @@ then
         local tex = kind == "cochonnet" and ball_textures.cochonnet or ball_textures[team or 1]
         b.plane = ptq_add(GL.Plane.new(tex))
         scene_main:setSphere(b.plane, true)
+        -- Lines start at a random angle on each ball
+        b.tilt = math.random() * 2 * math.pi
+        scene_main:setRollTilt(b.plane, b.tilt)
         b.plane.alpha = 0
         balls[b.id] = b
         return b
@@ -191,6 +194,8 @@ then
             then
                 b.plane.alpha = 0
                 b.shadow.alpha = 0
+                scene_main:setRoll(b.plane, vec2.new(0, 0), 0)
+                b.air_spin = 0
             else
                 if (phase == "dead")
                 then
@@ -220,12 +225,18 @@ then
                         -- Screen y down, texture v up; features move with the
                         -- motion: the offset moves against it
                         local dx, dy = sx1 - sx0, -(sy1 - sy0)
+                        -- Into the texture's tilted axes
+                        local ct, st = math.cos(b.tilt), math.sin(b.tilt)
+                        dx, dy = ct * dx - st * dy, st * dx + ct * dy
                         local spin = phase == "flight" and (b.air_spin or 0) or speed / (math.pi * b.r)
                         if (phase ~= "flight") then b.air_spin = spin end
                         scene_main:setRoll(b.plane, vec2.new(-dx, -dy), spin)
                     end
-                elseif (phase == "rest")
+                elseif (phase ~= "flight")
                 then
+                    -- Stopped (rest, or too slow to have a direction): the
+                    -- texture must stop too, not keep the last motion
+                    b.air_spin = 0
                     scene_main:setRoll(b.plane, vec2.new(0, 0), 0)
                 end
             end
@@ -280,6 +291,7 @@ then
     ptq_require("views")
     ptq_require("rules")
     ptq_require("ai")
+    ptq_require("icons")
     ptq_require("hud")
     ptq_require("intro")
     ptq_require("powerups")
@@ -292,7 +304,7 @@ then
         ptq.current = ptq_new_ball("boule", 1, 1)
         return ptq.current
     end
-    local free = { m1 = true, m2 = true, m3 = true, m4 = true, solver = true }
+    local free = { m1 = true, m2 = true, m3 = true, m4 = true, solver = true, spread = true }
     ptq.free = petanque_autotest ~= nil and free[petanque_autotest] == true
     if (ptq.free)
     then
@@ -309,6 +321,7 @@ then
 elseif (is_unloading)
 then
     if (ptq_intro_stop ~= nil) then ptq_intro_stop() end
+    if (ptq_roster_free ~= nil) then ptq_roster_free() end
     if (scene_main ~= nil) then window:removeRenderer(scene_main) end
     if (ui_renderer ~= nil) then window:removeRenderer(ui_renderer) end
 
@@ -345,6 +358,8 @@ then
         ptq_view_event(e)
         if (e.type == "out")
         then
+            if (balls[e.id] ~= nil) then balls[e.id].dead = true end
+            ptq_out_mark(e.x, e.y)
             print(string.format("petanque: ball %d out at (%.2f, %.2f)", e.id, e.x, e.y))
         end
     end
@@ -371,8 +386,8 @@ then
         ptq_next_boule()
     end
 
-    -- Debug: T cycles the terrain presets
-    if (window:keyIsPressed(GL.KEY_T))
+    -- Debug (free play): T cycles the terrain presets (in a match, T measures)
+    if ((ptq.free or G == nil) and window:keyIsPressed(GL.KEY_T))
     then
         local n = #C.terrain_presets
         ptq_preset_index = (ptq_preset_index or 0) % n + 1

@@ -82,6 +82,14 @@ petanque_config = {
         -- Power curve: speed = lerp(min_speed, loft.max_speed, power ^ curve)
         curve = 1.2,
         min_speed = 0.6,
+        -- Player's landing spread (radius, meters): base + per meter of
+        -- flight. The throw lands anywhere in it (more often near the
+        -- middle); the landing marker shows it, wider & fainter.
+        spread_base = 0.02,
+        spread_per_m = 0.07,
+        marker_min = 0.16,          -- marker's smallest radius
+        marker_faint = 0.45,        -- spread where the marker is faintest
+        marker_alpha = { 0.95, 0.3 },
     },
     -- Steering after release: cursor this far (meters) to the side of the
     -- ball = full steering
@@ -95,6 +103,25 @@ petanque_config = {
         { name = "Plombée",      angle = 62, max_speed = 10.0, release_z = 0.8 },
     },
 
+    -- Aim preview: share of the whole path (flight + roll, cut at the first
+    -- contact with another ball) shown per loft (index in lofts) and role,
+    -- fading out towards its end. Missing: only the line to the landing point
+    roll_preview = {
+        [1] = { pointeur = 1.0, milieu = 0.8 },                     -- roulette
+        [2] = { pointeur = 0.3, milieu = 0.6, tireur = 0.3 },       -- demi-portée
+    },
+
+    -- The cochonnet is only thrown with this loft (index in lofts)
+    cochonnet_loft = 2,
+
+    -- Lofts each role can throw (indices in lofts). A role missing here:
+    -- all of them
+    role_lofts = {
+        tireur   = { 2, 3 },    -- demi-portée, plombée
+        pointeur = { 1, 2 },    -- roulette, demi-portée
+        milieu   = { 1, 2, 3 },
+    },
+
     -- Camera of the 3/4 view: pitch (degrees, negative: looking down), fov
     -- (degrees), margin around the court (share of its length)
     camera = {
@@ -103,6 +130,10 @@ petanque_config = {
         margin = 0.03,
     },
 
+    -- Debug: N lays the cochonnet and 12 boules at random around it, to
+    -- playtest the measures (see ptq_playground in game.lua)
+    debug_playground = true,
+
     -- Rules (distances in meters)
     rules = {
         target_score = 13,          -- the match ends when a team reaches it
@@ -110,11 +141,31 @@ petanque_config = {
         cochonnet_max = 8.3,
         cochonnet_tries = 3,        -- failed throws before the other team throws it
         tie_eps = 0.001,            -- equidistant boules
-        measure_threshold = 0.03,   -- closer than this: measured after the throw
-        measure_time = 2.6,         -- seconds
-        -- Contest (trailing team): weighted roll inside the window, chance
-        -- 0.5 * (1 - gap / window), times charisme_mult with Charisme (capped);
-        -- outside it, the once-per-game long shot
+        -- Nothing is measured unless asked (T). The eye can be wrong: boules
+        -- whose gaps to the cochonnet differ by less than perceive_margin
+        -- (share of the nearer gap, at least perceive_floor meters) get a
+        -- hidden roll, right with probability perceive_p.
+        perceive_margin = 0.08,
+        perceive_floor = 0.05,
+        perceive_p = 0.8,
+        count_delay = 0.8,         -- seconds before the end-of-mène count starts
+        count_step_time = 1.1,      -- seconds per counted boule (AI vs AI: no player to click)
+        count_zoom_min = 0.5,       -- score resolution: close-up radius around the cochonnet (m), at least
+        count_zoom_max = 1.2,       -- ... and at most (a far boule)
+        pick_radius = 2.2,         -- click on a boule: within this many radii
+        -- The cord measure: tightened on the suspected nearest boule, then
+        -- swung around the cochonnet to the other one
+        cord_tighten = 0.7,         -- seconds
+        cord_speed = 60,            -- degrees per second
+        cord_hold = 1.4,            -- seconds, result shown
+        cord_sweep_speed = 220,     -- degrees per second: how fast the player's cord follows the cursor
+        cord_retie_speed = 1.2,     -- m/s: the cord shortening onto a nearer boule
+        point_fx_time = 0.9,        -- seconds: the "+1" particles, then the score goes up
+        -- Contest of the count (trailing team): charisma check. Weighted roll
+        -- inside the window, chance 0.5 * (1 - gap / window), times
+        -- charisme_mult with Charisme (capped); outside it, the once-per-game
+        -- long shot. A failed contest means a true measure.
+        callout_p = 0.6,            -- calling out a mistake or a bluff (your pick is truly nearer)
         contest_window = 0.03,
         contest_window_charisme = 0.10,
         charisme_mult = 1.5,
@@ -129,18 +180,20 @@ petanque_config = {
     terrain_relax = 0.0,
 
     -- Teams: 1 is the player's, 2 the AI's. Roles: pointeur (points),
-    -- milieu, tireur (shoots). Perks: see perks below.
+    -- milieu, tireur (shoots). Every player has perks (see perks below), but
+    -- only the team leader's apply, to the whole team. The intro draws the
+    -- leader at random (`leader = true` here is the default when there is no intro).
     teams = {
-        { name = "Équipe Soleil", players = {
+        { name = "Soleil", players = {
             { name = "Tom",     role = "pointeur", portrait = "char1", perks = {} },
-            { name = "Camille", role = "milieu",   portrait = "char5", perks = { "charisme" } },
+            { name = "Camille", role = "milieu",   portrait = "char5", perks = { "charisme" }, leader = true },
             { name = "Léa",     role = "tireur",   portrait = "char4", perks = { "chanceux" } },
         } },
         -- (no art yet: the intro shows team 1's portraits mirrored)
-        { name = "Équipe Mistral", players = {
+        { name = "Mistral", players = {
             { name = "Dédé", role = "pointeur", perks = { "chanceux" } },
             { name = "Mimi", role = "milieu",   perks = {} },
-            { name = "Jojo", role = "tireur",   perks = { "charisme" } },
+            { name = "Jojo", role = "tireur",   perks = { "charisme" }, leader = true },
         } },
     },
     -- Portraits (assets/char/<id>.png) & where the head is in them (pixels:
@@ -168,7 +221,7 @@ petanque_config = {
         chanceux = { label = "Chanceux", desc = "Gagne toujours le tirage au sort" },
         poissard = { label = "Poissard", desc = "Perd toujours le tirage au sort" },
     },
-    -- Power-ups: one per player's set of boules each mène, used once (E).
+    -- Power-ups: one per player each mène, always active on both boules.
     -- mods: PetanqueSim:setMods fields for the throw (materials by name);
     -- persist: mods kept on the boule after it stopped
     powerups = {
@@ -182,11 +235,13 @@ petanque_config = {
                      mods = { spin = 1.5 } },
         smooth   = { label = "Lisse", desc = "Roule comme sur de la terre, sans dévier",
                      mods = { ignore_material = true, ignore_as = 2, deflection = 0 } },
-        magnet   = { label = "Aimant", desc = "Attirée par le cochonnet de près",
-                     mods = { magnet = 2.0, magnet_radius = 1.0 } },
+        magnet   = { label = "Aimant", desc = "En roulant, dévie vers le cochonnet",
+                     mods = { magnet = 1.0, magnet_radius = 1.0 } },
         gardener = { label = "Jardinier", desc = "Fait pousser de l'herbe où elle tombe",
                      mods = { paint_material = "GRASS", paint_radius = 0.6 } },
     },
+    -- false: nobody gets a power-up (to rework): plain boules for everyone
+    powerups_enabled = false,
     powerup_pool = { "heavy", "sticky", "bouncy", "curve", "smooth", "magnet", "gardener" },
 
     -- AI
@@ -201,23 +256,34 @@ petanque_config = {
         shoot_always_under = 0.12,  -- ...even its last boule under this
         point_short = 0.15,         -- aims this short of the cochonnet
         contest_min_chance = 0.1,
+        -- Chance that the AI bluffs when designating the next boule of the
+        -- count (claims its own while another is truly next). Almost never; a
+        -- team's `bluff` (personality trait, in teams below) replaces it.
+        bluff_p = 0.02,
         think_min = 0.6,            -- seconds before throwing
         think_max = 1.2,
     },
 
-    -- Cochonnet view: round inset (top right) growing over the window
-    -- when the thrown ball lands, the camera closing in as it nears the
-    -- cochonnet. Distances in meters, times in seconds.
+    -- Cochonnet view: round inset (top right), top down over the cochonnet,
+    -- growing over the window & closing in when a thrown boule is going to
+    -- stop near it. Distances in meters, times in seconds.
     coch_view = {
         fov = 30,
+        pitch = -80,            -- tilt (degrees, like camera.pitch): 10° off top down,
+                                -- from the near side of the court (as the 3/4 view)
         texture_size = 512,     -- inset's texture (pixels)
         max_texture = 1600,     -- when covering the window
         inset_size = 300,       -- inset's diameter (pixels)
         inset_margin = 24,
-        dist_still = 1.6,       -- camera distance while nothing rolls
-        dist_far = 3.0,         -- farthest while following the ball
-        dist_near = 0.45,       -- closest (ball right next to the cochonnet)
-        frame = 4.0,            -- distance per meter between ball & cochonnet
+        radius_inset = 0.6,     -- ground radius seen in the inset
+        radius_close = 0.5,     -- close-up: radius seen around the cochonnet
+                                -- (across the window's shorter side)
+        close_trigger = 0.6,    -- closes up if the boule's predicted stop
+                                -- (or the boule itself) gets this near
+        spawn_dist = 0.5,       -- the view only appears once a boule gets this near the cochonnet
+        predict_interval = 0.1, -- re-predicting the rolling boule's stop
+        border_margin = 0.08,   -- seen beyond the court's edges (the planks);
+                                -- off center near them
         damping = 4,            -- camera smoothing (per second)
         expand_time = 0.5,
         hold = 1.2,             -- after everything stopped, before shrinking

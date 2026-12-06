@@ -22,7 +22,9 @@ namespace Petanque {
         float steer{ 1.f };
         // Lateral acceleration (m/s², positive: to the left of the motion)
         float spin{ 0.f };
-        // Pull toward the cochonnet (m/s²) within magnet_radius (m)
+        // Rolling only: bends the path toward the cochonnet, up to magnet rad
+        // per metre rolled (at its centre, fading to 0 at magnet_radius, in m).
+        // Never adds speed.
         float magnet{ 0.f };
         float magnet_radius{ 0.8f };
         // Plays as if the ground were all ignore_as (a MaterialId)

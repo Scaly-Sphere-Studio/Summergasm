@@ -20,31 +20,7 @@ end
 -- Head of a player: the portrait drawn by a small SubScene framed on its
 -- head (SceneRenderer: right aspect), cut round by the mask
 local function make_head (portrait_id)
-    local P = C.portraits[portrait_id]
-    if (P == nil) then return nil end
-    local h = {}
-    h.cam = GL.Camera.new()
-    h.cam.proj_type = GL.Projection.Perspective
-    h.cam.fov = 30
-    h.cam.z_near = 1
-    h.cam.z_far = 10000
-    h.scene = SceneRenderer.new(h.cam)
-    h.scene.shadows = false
-    h.scene.depth_of_field = false
-    h.scene.ambient = vec3.new(1, 1, 1)
-    h.plane = GL.Plane.new(P.file)
-    -- Pixels as world units: width = image width (the smaller side for
-    -- tall images is the width, else the height)
-    local small = math.min(P.w, P.h)
-    h.plane.scaling = vec3.new(small, small, 1)
-    h.scene:addPlane(h.plane)
-    h.scene:setCastShadow(h.plane, false)
-    local hx, hy, size = P.head[1] - P.w / 2, P.h / 2 - P.head[2], P.head[3]
-    h.cam.position = vec3.new(hx, hy, (size / 2) / math.tan(math.rad(15)))
-    h.view = SubScene.new(256, 256)
-    h.view:addRenderer(h.scene)
-    h.view:setMask(petanque_tex.disc(128, 0xffffff, 0.04))
-    return h
+    return ptq_make_head(portrait_id, true)
 end
 
 local function text_plane (w, h, size, color)
@@ -113,10 +89,7 @@ function ptq_intro_start (G)
             if (head.sub ~= nil) then head.face = add(GL.Plane.new(head.sub.view.texture)) end
             head.ring = add(GL.Plane.new(petanque_tex.ring(128, team == 1 and 0xdff3ff or 0xffe2c4, 0.07)))
             head.name = text_plane(360, 96, 27)
-            local perks = {}
-            for _, k in ipairs(p.perks or {}) do table.insert(perks, C.perks[k] and C.perks[k].label or k) end
-            head.name.area.string = ptq_colored(p.name, C.colors.team_hud[team]) ..
-                (#perks > 0 and ("\n" .. ptq_colored(table.concat(perks, ", "), 0xffe28a)) or "")
+            head.name.area.string = ptq_colored(p.name, C.colors.team_hud[team])
             table.insert(I.heads, head)
         end
     end
@@ -126,9 +99,18 @@ function ptq_intro_start (G)
     I.vs = text_plane(500, 120, 100)
     I.vs.area.string = ptq_colored("VS", 0xfff3a0)
     add(I.vs.plane)
-    I.names = { text_plane(700, 60, 44), text_plane(700, 60, 44) }
+    -- Under each team's name: its leader (drawn now, before the toss) & the
+    -- leader's perks, the only ones that count for the team
+    I.names = { text_plane(700, 120, 40), text_plane(700, 120, 40) }
     for team = 1, 2 do
-        I.names[team].area.string = ptq_colored(G.teams[team].name, C.colors.team_hud[team])
+        local players = G.teams[team].players
+        local leader = players[math.min(#players, 1 + math.floor(ptq_rng() * #players))]
+        for _, p in ipairs(players) do p.leader = (p == leader) end
+        local perks = {}
+        for _, k in ipairs(leader.perks or {}) do table.insert(perks, C.perks[k] and C.perks[k].label or k) end
+        I.names[team].area.string = ptq_colored(G.teams[team].name, C.colors.team_hud[team]) ..
+            "\n" .. ptq_colored("Chef : " .. leader.name, C.colors.team_hud[team]) ..
+            (#perks > 0 and ("\n" .. ptq_colored(table.concat(perks, ", "), 0xffe28a)) or "")
         add(I.names[team].plane)
     end
     -- Coin: base disc, emblem (pile: a ring, face: a sun disc)
@@ -292,8 +274,8 @@ function ptq_intro_update (G, dt, ww, wh)
     I.vs.plane.alpha = vs
     for team = 1, 2 do
         local n = I.names[team]
-        n.plane.translation = vec3.new((team == 1 and -1 or 1) * ww * 0.25, wh * 0.42, 0.7)
-        n.plane.scaling = vec3.new(60 * scale, 60 * scale, 1)
+        n.plane.translation = vec3.new((team == 1 and -1 or 1) * ww * 0.25, wh * 0.39, 0.7)
+        n.plane.scaling = vec3.new(120 * scale, 120 * scale, 1)
         n.plane.alpha = vs
     end
 
@@ -345,7 +327,7 @@ function ptq_intro_update (G, dt, ww, wh)
                 local names = {}
                 for _, f in ipairs(I.forced) do
                     local perk = C.perks[f.perk]
-                    table.insert(names, (perk and perk.label or f.perk) .. " (" .. G.teams[f.team].name .. ")")
+                    table.insert(names, (perk and perk.label or f.perk) .. " (" .. ptq_team_leader(G, f.team).name .. ")")
                 end
                 text = text .. "\n" .. ptq_colored(table.concat(names, ", ") .. " !", 0xffe28a)
             end

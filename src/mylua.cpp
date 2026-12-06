@@ -1395,6 +1395,9 @@ bool setup_lua()
     scene_renderer["setRoll"] = [](SceneRenderer&, GL::Plane* plane, glm::vec2 dir, float speed) {
         SceneRenderer::setRoll(GL::Plane::get(plane), dir, speed);
     };
+    scene_renderer["setRollTilt"] = [](SceneRenderer&, GL::Plane* plane, float angle) {
+        SceneRenderer::setRollTilt(GL::Plane::get(plane), angle);
+    };
     scene_renderer["getRollOffset"] = [](SceneRenderer&, GL::Plane* plane) {
         return SceneRenderer::getRollOffset(GL::Plane::get(plane));
     };

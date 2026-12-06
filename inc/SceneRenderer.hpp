@@ -300,6 +300,10 @@ public:
     static void setRoll(std::shared_ptr<SSS::GL::PlaneBase> const& plane, glm::vec2 dir, float speed);
     // Current texture offset, in [0, 1)
     static glm::vec2 getRollOffset(std::shared_ptr<SSS::GL::PlaneBase> const& plane);
+    // Angle (radians, counter-clockwise on screen) of the texture's axes on
+    // the ball, as a ball turned before rolling. The roll direction is in the
+    // texture space: rotate the screen direction by the same angle.
+    static void setRollTilt(std::shared_ptr<SSS::GL::PlaneBase> const& plane, float angle);
     // Back to no offset & no motion
     static void resetRoll(std::shared_ptr<SSS::GL::PlaneBase> const& plane);
 

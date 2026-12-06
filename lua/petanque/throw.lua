@@ -31,7 +31,8 @@ ptq_throw = {
 -- Aim dots on the ground, the landing marker
 local aim_texture = petanque_tex.disc(32, 0xffffff, 0.3)
 ptq_aim_dots = {}
-for i = 1, 14 do
+ptq_aim_dots_line = 14      -- (dots used for the plain line to the landing point)
+for i = 1, 40 do
     local dot = ptq_add(GL.Plane.new(aim_texture))
     dot.rotation = vec3.new(-90, 0, 0)
     dot.alpha = 0
@@ -74,6 +75,109 @@ ptq_side.label_text = nil
 ui_renderer:addPlane(ptq_side.plane)
 ui_renderer:addPlane(ptq_side.label)
 
+-- Roles: which lofts a role can throw (config: role_lofts)
+function ptq_loft_allowed (role, loft)
+    -- The cochonnet: one loft for everyone
+    if (cochonnet ~= nil and ptq_throw.ready == cochonnet and C.cochonnet_loft ~= nil)
+    then
+        return loft == C.cochonnet_loft
+    end
+    local list = role and C.role_lofts[role]
+    if (list == nil) then return true end
+    for _, i in ipairs(list) do
+        if (i == loft) then return true end
+    end
+    return false
+end
+
+-- Role of the player about to throw (nil: free play, no restriction)
+function ptq_thrower_role ()
+    if (G == nil or G.thrower == nil) then return nil end
+    local team = G.teams[G.thrower.team]
+    local p = team and team.players[G.thrower.player]
+    return p and p.role or nil
+end
+
+-- The loft a role can throw closest to loft
+function ptq_loft_for_role (role, loft)
+    local best
+    for i = 1, #C.lofts do
+        if (ptq_loft_allowed(role, i) and (best == nil or math.abs(i - loft) < math.abs(best - loft))) then best = i end
+    end
+    return best or loft
+end
+
+-- Loft icons under the side view: the ball's path in profile (a hop then a
+-- roll for the roulette, a high arc for the plombée), drawn with SDF shapes.
+-- A loft the role can't throw is greyed out & crossed.
+local function loft_icon (apex, land, roll, enabled)
+    local ground, path, ball = 0.5, 0xffe28a, 0xf4f4f4
+    if (not enabled) then ground, path, ball = 0x4a4a4a, 0x6b6b6b, 0x7a7a7a end
+    local shapes = {
+        { shape = "circle", r = 0.97, color = 0x12161a, alpha = 0.85 },
+        { shape = "segment", x1 = -0.8, y1 = 0.62, x2 = 0.8, y2 = 0.62, r = 0.035, color = ground },
+    }
+    -- The flight: a parabola from the hand to where it lands
+    local x0, y0, steps = -0.72, 0.5, 14
+    local px, py = x0, y0
+    for k = 1, steps do
+        local u = k / steps
+        local x = ptq_lerp(x0, land, u)
+        local y = y0 - 4 * apex * u * (1 - u)
+        table.insert(shapes, { shape = "segment", x1 = px, y1 = py, x2 = x, y2 = y, r = 0.05, color = path })
+        px, py = x, y
+    end
+    -- The roll after landing: dashes along the ground
+    local bx = land
+    if (roll > 0)
+    then
+        for d = 0, 2 do
+            local a = land + roll * (d * 0.36 + 0.06)
+            local b = land + roll * (d * 0.36 + 0.24)
+            table.insert(shapes, { shape = "segment", x1 = a, y1 = 0.5, x2 = b, y2 = 0.5, r = 0.04, color = path })
+        end
+        bx = land + roll
+    end
+    table.insert(shapes, { shape = "circle", x = bx, y = 0.48, r = 0.15, color = ball })
+    if (not enabled)
+    then
+        -- The cross: dark edge under a red one
+        for _, s in ipairs({ { -0.72, -0.72, 0.72, 0.72 }, { -0.72, 0.72, 0.72, -0.72 } }) do
+            table.insert(shapes, { shape = "segment", x1 = s[1], y1 = s[2], x2 = s[3], y2 = s[4], r = 0.15, color = 0x000000, alpha = 0.7 })
+        end
+        for _, s in ipairs({ { -0.72, -0.72, 0.72, 0.72 }, { -0.72, 0.72, 0.72, -0.72 } }) do
+            table.insert(shapes, { shape = "segment", x1 = s[1], y1 = s[2], x2 = s[3], y2 = s[4], r = 0.09, color = 0xe5483c })
+        end
+    end
+    return petanque_tex.sdf(96, shapes)
+end
+
+-- Per loft (same order as C.lofts): flight apex, landing x, roll length
+local loft_icon_shapes = {
+    { apex = 0.14, land = -0.3, roll = 0.85 },      -- roulette
+    { apex = 0.55, land = 0.0,  roll = 0.5 },       -- demi-portée
+    { apex = 1.0,  land = 0.5,  roll = 0 },         -- plombée
+}
+if (petanque_tex.sdf == nil) then error("petanque_tex.sdf is missing: rebuild Summergasm (src/Petanque/PetanqueLua.cpp)") end
+ptq_loft_icons = { size = 56, alpha = 0, planes = {} }   -- planes: added to ui_renderer by views.lua
+for i = 1, #C.lofts do
+    local def = loft_icon_shapes[i]
+    local icon = {}
+    icon.on = GL.Plane.new(loft_icon(def.apex, def.land, def.roll, true))
+    icon.off = GL.Plane.new(loft_icon(def.apex, def.land, def.roll, false))
+    icon.on.alpha, icon.off.alpha = 0, 0
+    -- Quad under the icon (plain texture, as the other HUD planes)
+    icon.quad = GL.Plane.new(petanque_tex.disc(96, 0x12161a, 0.02))
+    icon.quad.alpha = 0
+    table.insert(ptq_loft_icons.planes, icon.quad)
+    table.insert(ptq_loft_icons.planes, icon.on)
+    table.insert(ptq_loft_icons.planes, icon.off)
+    ptq_loft_icons[i] = icon
+end
+ptq_loft_icons.selected = GL.Plane.new(petanque_tex.ring(96, 0xffe28a, 0.09))
+ptq_loft_icons.selected.alpha = 0
+table.insert(ptq_loft_icons.planes, ptq_loft_icons.selected)
+
 -- Origin of a throw: the circle, at the loft's release height
 function ptq_throw_origin (loft)
     return C.circle_x, C.circle_y, C.lofts[loft or ptq_throw.loft].release_z
@@ -104,6 +208,35 @@ function ptq_throw_execute (ball, angle, speed, loft, spin, human)
     sim:throw(ball.id, ox, oy, oz, angle, speed, C.lofts[loft].angle, spin or 0)
 end
 
+-- Player's landing spread (radius, meters) for a flight landing at
+-- (lx, ly) from (ox, oy): grows with the distance
+function ptq_throw_spread (ox, oy, lx, ly)
+    local T = C.throw
+    return T.spread_base + T.spread_per_m * math.sqrt((lx - ox) ^ 2 + (ly - oy) ^ 2)
+end
+
+-- The player's throw: lands somewhere in the spread around the aimed
+-- landing point (offset across: the angle, along: the speed, the flight
+-- distance growing about as the speed squared)
+local function throw_with_spread (b, t)
+    local speed = ptq_throw_speed(t.power, t.loft)
+    local angle = t.angle
+    local ox, oy, oz = ptq_throw_origin(t.loft)
+    local _, lx, ly = sim:predict(ox, oy, oz, angle, speed, C.lofts[t.loft].angle, t.spin, ptq_throw_mods, "flight")
+    local d = math.sqrt((lx - ox) ^ 2 + (ly - oy) ^ 2)
+    if (d > 0.05)
+    then
+        local rng = ptq_rng or math.random
+        -- Uniform direction, radius biased toward the middle
+        local r = ptq_throw_spread(ox, oy, lx, ly) * math.abs(rng() + rng() - 1)
+        local a = rng() * 2 * math.pi
+        local along, across = r * math.cos(a), r * math.sin(a)
+        angle = angle + math.deg(math.atan(across, d))
+        speed = speed * math.sqrt(math.max(0.1, (d + along) / d))
+    end
+    ptq_throw_execute(b, angle, speed, t.loft, t.spin, true)
+end
+
 -- The player throws ball next (aim with the mouse)
 function ptq_throw_ready (ball)
     ptq_throw.ready = ball
@@ -119,6 +252,76 @@ local function cursor_court ()
     return ptq_court(hx, hz)
 end
 
+-- The cursor on the court through the cochonnet close-up covering the window
+-- (a square texture, centered, as wide as the inset plane)
+local function cursor_court_close ()
+    local ww, wh = window:getDimensions()
+    local cx, cy = window:getCursorPos()
+    local size = ptq_inset.scaling.x
+    local tex = ptq_view.size
+    -- The close-up renders square: SubScene rescales the camera's x by the
+    -- window's ratio, but only while rendering. Out of it the projection is the
+    -- window's, so the x of the cursor (in the texture's NDC) is brought back.
+    local nx = ((cx - ww / 2) / size) * 2 / (ww / wh)
+    local px = (nx * 0.5 + 0.5) * tex
+    local py = ((cy - wh / 2) / size + 0.5) * tex
+    local hx, hy, hz = cursor_on_plane(cam_coch, px, py, tex, tex, vec3.new(0, 0, 0), vec3.new(0, 1, 0))
+    if (hx == nil) then return nil end
+    return ptq_court(hx, hz)
+end
+
+-- The cursor on the court (x, y), through the close-up when it covers the window
+function ptq_cursor_court ()
+    if (ptq_view_open()) then return cursor_court_close() end
+    return cursor_court()
+end
+
+-- The ball of list (balls) under the cursor (nil if none), in the main view or
+-- through the close-up when it covers the window
+function ptq_ball_at_cursor (list)
+    local x, y
+    if (ptq_view_open()) then x, y = cursor_court_close() else x, y = cursor_court() end
+    if (x == nil) then return nil end
+    local best, best_d
+    for _, b in ipairs(list) do
+        local bx, by = sim:getBall(b.id)
+        if (bx ~= nil)
+        then
+            local d = math.sqrt((bx - x) ^ 2 + (by - y) ^ 2)
+            if (d <= math.max(b.r * C.rules.pick_radius, 0.04) and (best == nil or d < best_d)) then best, best_d = b, d end
+        end
+    end
+    return best
+end
+
+-- Cuts a predicted path (points {x, y, z, ...}, in place) at the first
+-- contact of ball b with another ball (cochonnet included). Returns whether
+-- the landing (lx, ly) is still on the path.
+local function cut_at_contact (points, b, lx, ly, landed)
+    if (b == nil) then return landed end
+    local others = {}
+    for _, o in ipairs(G and G.boules or {}) do if (o ~= b) then others[#others + 1] = o end end
+    if (cochonnet ~= nil and cochonnet ~= b) then others[#others + 1] = cochonnet end
+    local balls = {}
+    for _, o in ipairs(others) do
+        local x, y, z, _, _, _, phase = sim:getBall(o.id)
+        if (x ~= nil and phase ~= "dead" and phase ~= "hand") then balls[#balls + 1] = { x = x, y = y, z = z, r = o.r } end
+    end
+    local land_i = nil
+    for k = 1, #points, 3 do
+        if (landed and land_i == nil and math.abs(points[k] - lx) < 1e-4 and math.abs(points[k + 1] - ly) < 1e-4) then land_i = k end
+        for _, o in ipairs(balls) do
+            local dx, dy, dz = points[k] - o.x, points[k + 1] - o.y, points[k + 2] - o.z
+            if (dx * dx + dy * dy + dz * dz < (b.r + o.r) ^ 2)
+            then
+                for i = #points, k + 3, -1 do points[i] = nil end
+                return landed and land_i ~= nil
+            end
+        end
+    end
+    return landed
+end
+
 -- Every frame: aiming, preview, steering, side view
 function ptq_throw_update (dt)
     local t = ptq_throw
@@ -127,12 +330,21 @@ function ptq_throw_update (dt)
     if (not click) then t.click_armed = true end
 
     -- Loft: wheel or 1-2-3
+    -- (only the lofts of the thrower's role)
+    local role = t.ready ~= nil and ptq_thrower_role() or nil
     local scroll = get_scroll()
-    if (scroll > 0) then t.loft = math.min(#C.lofts, t.loft + 1)
-    elseif (scroll < 0) then t.loft = math.max(1, t.loft - 1) end
-    for i = 1, #C.lofts do
-        if (window:keyIsPressed(GL["KEY_" .. i])) then t.loft = i end
+    if (scroll ~= 0)
+    then
+        local dir = scroll > 0 and 1 or -1
+        local i = t.loft + dir
+        while (i >= 1 and i <= #C.lofts and not ptq_loft_allowed(role, i)) do i = i + dir end
+        if (i >= 1 and i <= #C.lofts) then t.loft = i end
     end
+    for i = 1, #C.lofts do
+        if (window:keyIsPressed(GL["KEY_" .. i]) and ptq_loft_allowed(role, i)) then t.loft = i end
+    end
+    -- A new thrower (Tab / click): back to a loft of its role
+    if (not ptq_loft_allowed(role, t.loft)) then t.loft = ptq_loft_for_role(role, t.loft) end
 
     -- Aiming: drag back from where the click started, release to throw
     local b = t.ready
@@ -160,13 +372,23 @@ function ptq_throw_update (dt)
                 t.angle = ptq_clamp(math.deg(math.atan(dy, dx)), -T.max_angle, T.max_angle)
             end
         end
-        if (not click)
+        if (window:clickIsPressed(GL.RIGHT_CLICK))
+        then
+            -- Cancel: the throw is dropped, its aim stays shown (change the
+            -- loft, see the new arc, aim again). Left click held is ignored
+            -- until released.
+            t.aiming = false
+            t.click_armed = false
+            if (t.power > 0) then t.last_aim = { power = t.power, angle = t.angle } end
+            t.power = 0
+        elseif (not click)
         then
             t.aiming = false
+            t.last_aim = nil
             if (t.power >= T.min_power)
             then
                 thrown = b
-                ptq_throw_execute(b, t.angle, ptq_throw_speed(t.power, t.loft), t.loft, t.spin, true)
+                throw_with_spread(b, t)
             end
             t.power = 0
         end
@@ -182,40 +404,83 @@ function ptq_throw_update (dt)
             t.forced = nil
             t.aiming = false
             thrown = b
-            ptq_throw_execute(b, t.angle, ptq_throw_speed(t.power, t.loft), t.loft, t.spin, true)
+            throw_with_spread(b, t)
         end
     end
 
     -- Preview: where it lands (alone on the court, no randomness)
     t.preview = nil
     local ox, oy, oz = ptq_throw_origin(t.loft)
-    if (t.aiming and t.power > 0)
+    local pw, pa = nil, nil
+    if (t.aiming and t.power > 0) then pw, pa = t.power, t.angle
+    elseif (not t.aiming and t.last_aim ~= nil and b ~= nil) then pw, pa = t.last_aim.power, t.last_aim.angle end
+    if (b == nil) then t.last_aim = nil end
+    -- Lofts & roles that see the path: predict until it stops (or touches a ball)
+    local roll_share = role ~= nil and C.roll_preview[t.loft] and C.roll_preview[t.loft][role] or nil
+    if (pw ~= nil)
     then
-        local points, lx, ly, sx, sy, out, landed = sim:predict(ox, oy, oz, t.angle,
-            ptq_throw_speed(t.power, t.loft), C.lofts[t.loft].angle, t.spin, ptq_throw_mods, "flight")
+        local points, lx, ly, sx, sy, out, landed = sim:predict(ox, oy, oz, pa,
+            ptq_throw_speed(pw, t.loft), C.lofts[t.loft].angle, t.spin, ptq_throw_mods,
+            roll_share and "full" or "flight", (cochonnet ~= nil and b == cochonnet) and "cochonnet" or "boule")
+        if (roll_share) then landed = cut_at_contact(points, b, lx, ly, landed) end
         t.preview = { points = points, land_x = lx, land_y = ly, out = out, landed = landed }
     end
-    for i, dot in ipairs(ptq_aim_dots) do
-        if (t.preview ~= nil)
+    -- Aim dots: along the ground path (roll_share), else a line to the landing point
+    local path_n, path_len, cum = 0, 0, nil
+    if (t.preview ~= nil and roll_share)
+    then
+        local pts = t.preview.points
+        cum = { 0 }
+        for k = 4, #pts, 3 do
+            local dx, dy = pts[k] - pts[k - 3], pts[k + 1] - pts[k - 2]
+            path_len = path_len + math.sqrt(dx * dx + dy * dy)
+            cum[#cum + 1] = path_len
+        end
+        path_n = #cum
+    end
+    local dots = ptq_aim_dots
+    local use = (cum ~= nil and path_len > 0.05) and #dots or ptq_aim_dots_line
+    local seg = 1
+    for i, dot in ipairs(dots) do
+        if (t.preview ~= nil and i <= use)
         then
-            local u = i / (#ptq_aim_dots + 1)
-            local px = ptq_lerp(ox, t.preview.land_x, u)
-            local py = ptq_lerp(oy, t.preview.land_y, u)
-            dot.translation = ptq_world(px, py, terrain:height(px, py) + 0.004)
-            local s = 0.045 * S
+            local px, py, a = nil, nil, 0.85
+            if (use == #dots)
+            then
+                -- The i-th of the dots spread over the shown share of the path
+                local u = (i - 1) / (use - 1) * roll_share
+                local d = u * path_len
+                while (seg < path_n - 1 and cum[seg + 1] < d) do seg = seg + 1 end
+                local span = cum[seg + 1] - cum[seg]
+                local f = span > 1e-6 and ptq_clamp((d - cum[seg]) / span, 0, 1) or 0
+                local pts, k = t.preview.points, (seg - 1) * 3 + 1
+                px = ptq_lerp(pts[k], pts[k + 3], f)
+                py = ptq_lerp(pts[k + 1], pts[k + 4], f)
+                if (roll_share < 1) then a = 0.85 * (1 - u / roll_share) end
+            else
+                local u = i / (ptq_aim_dots_line + 1)
+                px = ptq_lerp(ox, t.preview.land_x, u)
+                py = ptq_lerp(oy, t.preview.land_y, u)
+            end
+            dot.translation = ptq_world(px, py, math.max(0, terrain:height(px, py)) + 0.004)
+            local s = (use == #dots and 0.035 or 0.045) * S
             dot.scaling = vec3.new(s, s, 1)
-            dot.alpha = 0.85
+            dot.alpha = a
         else
             dot.alpha = 0
         end
     end
     if (t.preview ~= nil and t.preview.landed)
     then
+        -- Marker: the landing spread, fainter as it grows
+        local T = C.throw
         local lx, ly = t.preview.land_x, t.preview.land_y
-        ptq_land_marker.translation = ptq_world(lx, ly, terrain:height(lx, ly) + 0.006)
-        local s = 0.32 * S * (1 + 0.08 * math.sin(time * 6))
+        local spread = ptq_throw_spread(ox, oy, lx, ly)
+        ptq_land_marker.translation = ptq_world(lx, ly, math.max(0, terrain:height(lx, ly)) + 0.006)   -- (the ground plane is flat: not under it in a crater)
+        local s = 2 * math.max(spread, T.marker_min) * S * (1 + 0.08 * math.sin(time * 6))
         ptq_land_marker.scaling = vec3.new(s, s, 1)
-        ptq_land_marker.alpha = 0.95
+        ptq_land_marker.alpha = ptq_lerp(T.marker_alpha[1], T.marker_alpha[2],
+            ptq_smoothstep(T.marker_min, T.marker_faint, spread))
     else
         ptq_land_marker.alpha = 0
     end
@@ -298,7 +563,25 @@ function ptq_throw_update (dt)
     if (steer_alpha <= 0) then for _, dot in ipairs(ptq_steer_dots) do dot.alpha = 0 end end
 
     ptq_side_update(dt)
+    ptq_loft_icons_update(dt, ptq_thrower_role())
     return thrown
+end
+
+-- Loft icons: shown while the player throws or the side view is up; the
+-- thrower's role decides which are greyed out, the chosen loft is ringed
+function ptq_loft_icons_update (dt, role)
+    local t, I = ptq_throw, ptq_loft_icons
+    local target = (t.ready ~= nil or t.side_alpha > 0.01) and 1 or 0
+    I.alpha = I.alpha + (target - I.alpha) * math.min(1, dt * 8)
+    for i = 1, #C.lofts do
+        local ok = ptq_loft_allowed(role, i)
+        I[i].quad.alpha = I.alpha
+        I[i].on.alpha = ok and I.alpha or 0
+        I[i].off.alpha = ok and 0 or I.alpha
+    end
+    local show = t.ready ~= nil or t.flying ~= nil
+    I.selected.alpha = show and I.alpha or 0
+    I.selected_loft = (t.ready == nil and t.flying ~= nil) and t.flight_loft or t.loft
 end
 
 -- Side view: the predicted arc while aiming, the live trail in flight
@@ -318,7 +601,7 @@ function ptq_side_update (dt)
     if (t.preview ~= nil)
     then
         points = t.preview.points
-        angle = t.angle
+        angle = t.aiming and t.angle or (t.last_aim and t.last_aim.angle or t.angle)
         ox, oy = ptq_throw_origin()
     end
     -- Heights shown: the arc's apex, at least 2.5 m
@@ -347,4 +630,25 @@ function ptq_side_layout (ww, wh)
     ptq_side.plane.translation = vec3.new(-ww / 2 + 24 + w / 2, -wh / 2 + 70 + h / 2, 0.5)
     ptq_side.label.scaling = vec3.new(30, 30, 1)
     ptq_side.label.translation = vec3.new(-ww / 2 + 24 + 300, -wh / 2 + 70 + h + 18, 0.6)
+
+    -- Loft icons in a row under it
+    local I = ptq_loft_icons
+    local s = I.size
+    local y = -wh / 2 + 70 - 8 - s / 2
+    for i = 1, #C.lofts do
+        local x = -ww / 2 + 24 + s / 2 + (i - 1) * (s + 10)
+        local pos = vec3.new(x, y, 0.55)
+        -- (own depth each: transparent planes write depth, an invisible one would hide the next)
+        I[i].on.scaling = vec3.new(s, s, 1)
+        I[i].on.translation = pos
+        I[i].off.scaling = vec3.new(s, s, 1)
+        I[i].off.translation = vec3.new(x, y, 0.56)
+        I[i].quad.scaling = vec3.new(s, s, 1)
+        I[i].quad.translation = vec3.new(x, y, 0.54)
+        if (i == I.selected_loft)
+        then
+            I.selected.scaling = vec3.new(s * 1.12, s * 1.12, 1)
+            I.selected.translation = vec3.new(x, y, 0.58)
+        end
+    end
 end

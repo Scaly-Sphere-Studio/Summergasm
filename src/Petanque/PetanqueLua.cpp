@@ -203,6 +203,58 @@ void petanque_setup_lua(sol::state& lua)
             return pixel(c, outer * inner);
         });
     };
+    // sdf(size, { shape, ... }): square texture drawn with SDF shapes, in order
+    // (each over the previous). Coordinates & radii in the texture's half-size
+    // (-1..1, x right, y DOWN, 0 = center). Common fields: color 0xRRGGBB,
+    // alpha (default 1). Shapes ("shape" =):
+    //   "circle":   x, y, r, [inner] (ring: half-thickness, in the same unit)
+    //   "segment":  x1, y1, x2, y2, r (half-thickness, round ends)
+    //   "box":      x, y, hw, hh, [radius] (rounded corners)
+    //   "triangle": x1, y1, x2, y2, x3, y3, [radius]
+    tex["sdf"] = [](int size, sol::table const& list) {
+        size = std::clamp(size, 8, 512);
+        float const k = size / 2.f;
+        std::vector<UIPrimitive> prims;
+        for (size_t i = 1; i <= list.size(); ++i) {
+            sol::optional<sol::table> const s_ = list[i];
+            if (!s_) continue;
+            sol::table const& s = *s_;
+            auto const num = [&](char const* key, float def = 0.f) { return s.get_or(key, def); };
+            std::string const shape = s.get_or<std::string>("shape", "circle");
+            UIPrimitive p;
+            p.color = glm::vec4(rgb_of(s.get_or("color", 0xffffff)), num("alpha", 1.f));
+            if (shape == "segment") {
+                p.shapeId = sdSegment;
+                p.pos = glm::vec2(num("x1"), num("y1")) * k;
+                p.pos2 = glm::vec2(num("x2"), num("y2")) * k;
+                p.size.r = num("r", 0.05f) * k;
+            }
+            else if (shape == "box") {
+                p.shapeId = sdRoundedBox;
+                p.pos = glm::vec2(num("x"), num("y")) * k;
+                p.size = glm::vec2(num("hw", 0.5f), num("hh", 0.5f)) * k;
+                p.pos2 = p.pos3 = glm::vec2(num("radius") * k);
+            }
+            else if (shape == "triangle") {
+                p.shapeId = sdTriangle;
+                p.pos = glm::vec2(num("x1"), num("y1")) * k;
+                p.pos2 = glm::vec2(num("x2"), num("y2")) * k;
+                p.pos3 = glm::vec2(num("x3"), num("y3")) * k;
+                p.cornerRadius = num("radius") * k;
+            }
+            else {
+                p.shapeId = sdCircle;
+                p.pos = glm::vec2(num("x"), num("y")) * k;
+                p.size = glm::vec2(num("r", 0.5f) * k);
+                p.innerRadius = num("inner") * k;
+            }
+            prims.push_back(p);
+        }
+        // SDF textures make raw GL calls: the window's context must be current
+        // (Lua scenes run without any)
+        GL::Context const context = g->window->setContext();
+        return GL::Texture::createSDF(prims, size, size);
+    };
     // gradient(w, h, top 0xRRGGBB, bottom 0xRRGGBB, [alpha_top], [alpha_bottom])
     tex["gradient"] = [](int w, int h, int top, int bottom, sol::optional<float> at, sol::optional<float> ab) {
         w = std::clamp(w, 1, 1024);

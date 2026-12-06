@@ -444,6 +444,7 @@ namespace {
         glm::vec2 dir{ 0.f };
         float speed{ 0.f };
         glm::vec2 offset{ 0.f };
+        float tilt{ 0.f };
         std::chrono::steady_clock::time_point last{ std::chrono::steady_clock::now() };
 
         // Offset advanced to now
@@ -514,6 +515,12 @@ glm::vec2 SceneRenderer::getRollOffset(std::shared_ptr<SSS::GL::PlaneBase> const
 {
     PlaneRoll* roll = plane ? find_roll(plane.get()) : nullptr;
     return roll ? roll->advance() : glm::vec2(0.f);
+}
+
+void SceneRenderer::setRollTilt(std::shared_ptr<SSS::GL::PlaneBase> const& plane, float angle)
+{
+    if (plane)
+        get_roll(plane).tilt = std::isfinite(angle) ? angle : 0.f;
 }
 
 void SceneRenderer::resetRoll(std::shared_ptr<SSS::GL::PlaneBase> const& plane)
@@ -1110,7 +1117,7 @@ void SceneRenderer::_buildBatches()
         }
         instance.blur_clamp = blur_clamp.value_or(scroll_tiles.contains(plane.get())) ? 1 : 0;
         if (PlaneRoll* roll = find_roll(plane.get()); roll && roll->sphere)
-            instance.roll = glm::vec4(roll->advance(), 1.f, 0.f);
+            instance.roll = glm::vec4(roll->advance(), 1.f, roll->tilt);
 
         // Planes without texture keep their instance (discarded by the shaders)
         if (auto const texture = plane->getTexture()) {

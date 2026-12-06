@@ -75,11 +75,21 @@ function tests.m1 ()
     b = ptq_next_boule()
     local before_x, before_y = ball_pos(cochonnet)
     sim:throw(b.id, ox, oy, b.r, 0, 4, 0, 0)
-    wait_settled()
+    -- Sampled during the knock: the camera stays on the cochonnet's old spot, unzoomed
+    local knock_t = elapsed + 15
+    local froze, zoomed_after = false, false
+    wait(0.1)
+    while (not sim:isSettled() and elapsed < knock_t) do
+        coroutine.yield()
+        if (ptq_view.frozen ~= nil) then froze = true end
+        if (froze and ptq_view.expanded) then zoomed_after = true end
+    end
+    wait(0.2)
     local after_x, after_y, _, cphase = ball_pos(cochonnet)
     local moved = after_x and math.sqrt((after_x - before_x) ^ 2 + (after_y - before_y) ^ 2) or 0
     log("cochonnet moved %.3f m, phase %s, hits %d", moved, cphase, events_of("hit"))
     check(events_of("hit") > 0 and (moved > 0.05 or cphase == "dead"), "boule knocks the cochonnet")
+    check(froze and not zoomed_after, "camera holds the cochonnet's old spot and unzooms after a knock")
     shot("m1_hit")
 
     -- Into the near border: out of the game
@@ -258,29 +268,58 @@ function tests.m4 ()
     local b = ptq_new_ball("boule", 1, 1)
     ptq.current = b
     ptq_throw_execute(b, angle, speed, loft, 0, false)
-    local landed_t, max_t, min_dist = nil, 0, 99
+    local landed_t, max_t, min_radius = nil, 0, 99
     local t0 = elapsed
     while (not sim:isSettled() or elapsed - t0 < 0.3) do
         if (landed_t == nil and ptq_view.expanded) then landed_t = elapsed - t0 end
         max_t = math.max(max_t, ptq_view.t)
-        if (ptq_view.expanded) then min_dist = math.min(min_dist, ptq_view.dist) end
+        if (ptq_view.expanded) then min_radius = math.min(min_radius, ptq_view.radius) end
         if (ptq_view.t > 0.99 and not ptq.shot_rolling) then ptq.shot_rolling = true shot("m4_expanded_rolling") end
         coroutine.yield()
     end
-    log("view grew %.2f s after the throw, max t %.2f, closest camera %.2f m", landed_t or -1, max_t, min_dist)
-    check(landed_t ~= nil and max_t > 0.99, "view covers the window after landing")
-    check(min_dist < C.coch_view.dist_far * 0.6, "camera closes in near the cochonnet")
+    log("view grew %.2f s after the throw, max t %.2f, smallest radius %.2f m", landed_t or -1, max_t, min_radius)
+    check(landed_t ~= nil and max_t > 0.99, "view covers the window when the boule ends near")
+    check(math.abs(min_radius - C.coch_view.radius_close) < 0.05, "camera closes in to the close-up radius")
     local bx, by = ball_pos(b)
     local cx, cy = ball_pos(cochonnet)
-    local ww, wh = window:getDimensions()
-    local half = math.tan(math.rad(C.coch_view.fov / 2)) * ptq_view.dist * math.min(ww, wh) / math.sqrt(ww * ww + wh * wh)
-    log("ball-cochonnet %.2f m, half view %.2f m", math.sqrt((bx - cx) ^ 2 + (by - cy) ^ 2), half)
-    check(math.sqrt((bx - cx) ^ 2 + (by - cy) ^ 2) / 2 < half, "ball & cochonnet both in the view")
+    log("ball-cochonnet %.2f m, camera on (%.2f, %.2f)", math.sqrt((bx - cx) ^ 2 + (by - cy) ^ 2), ptq_view.tx, ptq_view.ty)
+    check(math.abs(ptq_view.tx - cx) < 0.02 and math.abs(ptq_view.ty - cy) < 0.02, "centered on the cochonnet away from the borders")
     wait(0.4)
     shot("m4_settled")
     wait(C.coch_view.hold + C.coch_view.expand_time + 0.4)
     check(ptq_view.t == 0 and not ptq_view.expanded, "view back to the inset after the hold")
     shot("m4_back")
+
+    -- A boule stopping 2 m short: no close-up
+    ptq_remove_ball(b)
+    dist = math.sqrt((6 - ox) ^ 2 + (0.2 - oy) ^ 2) - 2
+    speed = sim:solveSpeed(ox, oy, oz, angle, C.lofts[loft].angle, dist, nil, "full")
+    b = ptq_new_ball("boule", 1, 1)
+    ptq.current = b
+    ptq_throw_execute(b, angle, speed, loft, 0, false)
+    local grew = false
+    t0 = elapsed
+    while (not sim:isSettled() or elapsed - t0 < 0.3) do
+        grew = grew or ptq_view.expanded
+        coroutine.yield()
+    end
+    check(not grew, "no close-up when the boule stops far from the cochonnet")
+
+    -- Cochonnet near a border: the close-up stays on the court, off center
+    ptq_remove_ball(b)
+    sim:place(cochonnet.id, 6, C.court_y / 2 - 0.1)
+    wait(0.2)
+    ptq_view_follow(cochonnet)
+    ptq_view.hold = 99
+    wait(C.coch_view.expand_time + 1.5)
+    local ww, wh = window:getDimensions()
+    local half_y = C.coch_view.radius_close * wh / math.min(ww, wh)
+    log("cochonnet y %.2f, camera y %.2f, half view %.2f", C.court_y / 2 - 0.1, ptq_view.ty, half_y)
+    check(ptq_view.ty + half_y <= C.court_y / 2 + C.coch_view.border_margin + 0.02, "view stays on the court near a border")
+    check(ptq_view.t == 1 and ptq_view.ty < C.court_y / 2 - 0.1 - 0.1, "off center toward the court")
+    shot("m4_border")
+    ptq_view.hold = 0
+    wait(C.coch_view.hold + C.coch_view.expand_time + 0.4)
     log("done")
 end
 
@@ -346,6 +385,7 @@ function tests.m5_rules ()
     check(team == 1 and pts == 2, "dead cochonnet, only A with 2 boules: A scores 2")
     -- Contests
     for _, p in ipairs(G.teams[1].players) do p.perks = {} end
+    for _, p in ipairs(G.teams[2].players) do p.leader = (p == G.teams[2].players[3]) end
     G.teams[2].players[3].perks = { "charisme" }
     G.longshots_used = { 0, 0 }
     local p, kind = ptq_contest_chance(G, 1, 0.01)
@@ -373,6 +413,80 @@ function tests.m5_rules ()
     check(ptq_is_match_over(G) == 1, "13 points: match over")
     G.scores = { 12, 12 }
     check(ptq_is_match_over(G) == nil, "12 - 12: match goes on")
+    -- Perceived order: hidden dice for close boules, truth for far ones
+    G.override, G.measured = nil, false
+    local right, trials = 0, 400
+    for _ = 1, trials do
+        layout({ { 1, 0.20, 180 }, { 2, 0.21, 0 } })
+        G.percv = {}
+        if (ptq_ranking(G, true)[1].team == 1) then right = right + 1 end
+    end
+    check(right > trials * 0.7 and right < trials * 0.9,
+        string.format("close pair (20 vs 21 cm): perceived right %d/%d (about 80%%)", right, trials))
+    right = 0
+    for _ = 1, trials do
+        layout({ { 1, 0.20, 180 }, { 2, 0.40, 0 } })
+        G.percv = {}
+        if (ptq_ranking(G, true)[1].team == 1) then right = right + 1 end
+    end
+    check(right == trials, "far pair (20 vs 40 cm): always the true order")
+    layout({ { 1, 0.20, 180 }, { 2, 0.21, 0 } })
+    local first = ptq_ranking(G, true)[1].team
+    local stable = true
+    for _ = 1, 20 do if (ptq_ranking(G, true)[1].team ~= first) then stable = false end end
+    check(stable, "the look of a pair is kept until a ball moves")
+    local wrong = 0
+    for _ = 1, 100 do
+        layout({ { 1, 0.20, 180 }, { 2, 0.21, 0 } })
+        G.percv, G.measured = {}, true
+        if (ptq_ranking(G, true)[1].team ~= 1) then wrong = wrong + 1 end
+    end
+    check(wrong == 0, "measured: the true order")
+    G.measured = false
+    -- The cord reveals a pair for good
+    local revealed_ok = true
+    for _ = 1, 50 do
+        layout({ { 1, 0.20, 180 }, { 2, 0.21, 0 } })
+        G.percv = {}
+        ptq_reveal_pair(G, G.boules[1], G.boules[2])
+        if (ptq_ranking(G, true)[1].team ~= 1) then revealed_ok = false end
+    end
+    check(revealed_ok, "a measured pair is in its true order")
+    layout({ { 1, 0.20, 180 }, { 2, 0.21, 0 } })
+    check(ptq_reveal_pair(G, G.boules[1], G.boules[2]) == false, "cord from the nearer boule: the other doesn't touch")
+    check(ptq_reveal_pair(G, G.boules[2], G.boules[1]) == true, "cord from the farther boule: the other touches")
+    -- Contest against a tied boule: once per boule, counted boules are gone
+    G.contested, G.override, G.percv = {}, nil, {}
+    layout({ { 1, 0.10, 180 }, { 1, 0.30, 120 }, { 2, 0.35, 0 } })
+    local tsit = ptq_tied_situation(G, G.boules[2])
+    check(tsit ~= nil and tsit.team == 2 and tsit.over == G.boules[2] and tsit.ball == G.boules[3], "tied boule 2 (A, 30 cm) is challenged by B's boule")
+    G.contested[G.boules[3].id] = true
+    check(ptq_tied_situation(G, G.boules[2]) == nil, "a boule that was contested can't be contested again")
+    G.boules[1].counted = true
+    check(ptq_ranking(G, true)[1].ball == G.boules[2], "a counted boule has left the ranking")
+    G.boules[1].counted = nil
+    -- Disagreement in the count: charisma check, no measuring
+    G.contested, G.longshots_used, G.override = {}, { 0, 0 }, nil
+    layout({ { 1, 0.10, 180 }, { 2, 0.12, 0 } })
+    local pc, pk = ptq_pick_contest_chance(G, 1, G.boules[1], G.boules[2])
+    check(pk == "callout" and math.abs(pc - 0.6) < 1e-6, "picking the truly nearer boule: callout, 60%")
+    pc, pk = ptq_pick_contest_chance(G, 2, G.boules[2], G.boules[1])
+    check(pk == "window" and pc > 0, "picking a farther boule 2 cm behind: a chance in the window")
+    G.contested[G.boules[1].id] = true
+    check(ptq_pick_contest_chance(G, 1, G.boules[1], G.boules[2]) == nil, "once per boule: no second contest")
+    G.contested = {}
+    local pick, bluffed = ptq_ai_pick(G, 2, function () return 0 end)
+    check(pick == G.boules[2] and bluffed, "AI bluffs only when its roll is under the bluff chance (claims its own boule)")
+    pick, bluffed = ptq_ai_pick(G, 2, function () return 0.5 end)
+    check(pick == G.boules[1] and not bluffed, "AI is honest otherwise: the boule it sees nearest")
+    -- Count: leader's boules in the perceived order, up to the first of the other
+    layout({ { 1, 0.10, 180 }, { 1, 0.30, 120 }, { 2, 0.60, 0 }, { 1, 0.90, 60 } })
+    local plan = ptq_count_plan(G)
+    check(plan ~= nil and plan.team == 1 and #plan.steps == 2 and plan.trailer.team == 2, "count: A's two boules, then B's")
+    local csit = ptq_count_situation(G, plan, 2)
+    check(csit.team == 2 and csit.gap > 0.29 and csit.gap < 0.31, "count contest of step 2: B's boule 30 cm behind")
+    layout({ { 1, 0.20, 180 }, { 2, 0.20, 0 } })
+    check(ptq_count_plan(G) == nil, "count: a tie has nothing to count")
     log("done")
 end
 
@@ -393,6 +507,37 @@ function tests.m5_match ()
     check(G.state == "match_end" and math.max(G.scores[1], G.scores[2]) >= 13, "match ends when a team reaches 13")
     wait(0.5)
     shot("m5_match_end")
+    log("done")
+end
+
+-- Boule icons under the team names & the red crosses: the player's first
+-- boule goes out (sideways), then the AI plays
+function tests.m5_out ()
+    local C = petanque_config
+    math.randomseed(7)
+    ptq_game_new({ starting_team = 1, skip_intro = true })
+    local function until_state (name, timeout)
+        local t = elapsed + (timeout or 30)
+        while (G.state ~= name and elapsed < t) do coroutine.yield() end
+        return G.state == name
+    end
+    until_state("coch_aim")
+    wait(0.3)
+    ptq_throw.loft = 2
+    local ox, oy, oz = ptq_throw_origin(2)
+    local speed = sim:solveSpeed(ox, oy, oz, 0, C.lofts[2].angle, 6.5, nil, "full", "cochonnet")
+    local T = C.throw
+    local power = ((speed - T.min_speed) / (C.lofts[2].max_speed - T.min_speed)) ^ (1 / T.curve)
+    ptq_throw.forced = { power = power, angle = 0, release = true }
+    until_state("aim", 20)
+    wait(0.3)
+    ptq_throw.loft = 1
+    ptq_throw.forced = { power = 1, angle = 70, release = true }
+    wait(3)
+    local dead = 0
+    for _, b in ipairs(G.boules) do if (b.dead) then dead = dead + 1 end end
+    check(dead == 1, "the boule that touched the border is dead")
+    shot("m8_out")
     log("done")
 end
 
@@ -451,7 +596,7 @@ function tests.m5b ()
     -- Toss odds by perks (100 tosses each, alternating calls)
     local function set_perks (p1, p2)
         for team, perks in ipairs({ p1, p2 }) do
-            for i, p in ipairs(G.teams[team].players) do p.perks = (i == 3) and perks or {} end
+            for i, p in ipairs(G.teams[team].players) do p.perks = (i == 3) and perks or {}; p.leader = (i == 3) end
         end
     end
     local function wins_of_1 ()
@@ -487,6 +632,7 @@ function tests.m5b ()
 
     -- The show, then the toss (forced call), Léa Chanceux in the player's team
     ptq_game_new({})
+    for _, p in ipairs(G.teams[1].players) do p.leader = (p == G.teams[1].players[3]) end
     G.teams[1].players[3].perks = { "chanceux" }
     G.teams[2].players[1].perks = {}
     check(G.state == "intro", "a new match starts with the intro")
@@ -554,8 +700,33 @@ function tests.m6 ()
             check(grass, "gardener paints grass where it lands")
         elseif (key == "magnet")
         then
-            local cx, cy = ball_pos(cochonnet)
-            check(math.sqrt((x - cx) ^ 2 + (y - cy) ^ 2) < math.sqrt((bx - cx) ^ 2 + (by - cy) ^ 2) - 0.03, "magnet pulls the boule toward the cochonnet")
+            -- Only bends a rolling boule, never adds speed: a roulette passing
+            -- beside the cochonnet ends closer, a plombée barely changes
+            local function magnet_throw (loft, tx, ty, magnet)
+                terrain:fill(TerrainMap.DIRT)
+                sim:place(cochonnet.id, 4.55, 0.42)
+                sim:seed(11)
+                local ob = ptq_new_ball("boule", 1, 1)
+                local ox, oy, oz = ptq_throw_origin(loft)
+                local ang = math.deg(math.atan(ty - oy, tx - ox))
+                local dist = math.sqrt((tx - ox) ^ 2 + (ty - oy) ^ 2)
+                local sp = sim:solveSpeed(ox, oy, oz, ang, C.lofts[loft].angle, dist, nil, "full")
+                ptq_throw_execute(ob, ang, sp, loft, 0, false)
+                if (magnet) then sim:setMods(ob.id, ptq_powerup_mods("magnet", 1)) end
+                wait_settled()
+                local sx, sy = ball_pos(ob)
+                ptq_remove_ball(ob)
+                local cx, cy = ball_pos(cochonnet)
+                log("  magnet throw loft %d%s: boule (%.3f, %.3f), cochonnet (%.3f, %.3f)", loft, magnet and " +magnet" or "", sx, sy, cx, cy)
+                return math.sqrt((sx - cx) ^ 2 + (sy - cy) ^ 2)
+            end
+            local r0 = magnet_throw(1, 4.95, 0.0, false)
+            local r1 = magnet_throw(1, 4.95, 0.0, true)
+            local p0 = magnet_throw(#C.lofts, 4.45, 0.15, false)
+            local p1 = magnet_throw(#C.lofts, 4.45, 0.15, true)
+            log("magnet roulette %.3f -> %.3f m, plombée %.3f -> %.3f m from the cochonnet", r0, r1, p0, p1)
+            check(r1 < r0 - 0.05, "magnet bends a rolling boule toward the cochonnet")
+            check(math.abs(p1 - p0) < 0.03, "magnet barely affects a plombée")
         else
             check(d > 0.05, key .. " changes the result")
         end
@@ -565,12 +736,12 @@ function tests.m6 ()
             check((y - by) * (y2 - by) < 0, "curve: Q / D bend to opposite sides")
         end
     end
-    -- AI: picks its power-ups by situation
-    G.teams[2].players[3].power, G.teams[2].players[3].power_used = "heavy", false
+    -- AI: power-ups are always active
+    G.teams[2].players[3].power = "heavy"
     local mods = ptq_ai_powerup(G, 2, "shoot", 3)
-    check(mods ~= nil and mods.mass == 1.8 and G.teams[2].players[3].power_used, "AI uses Plomb to shoot")
-    G.teams[2].players[1].power, G.teams[2].players[1].power_used = "heavy", false
-    check(ptq_ai_powerup(G, 2, "point", 1) == nil, "AI keeps Plomb when pointing")
+    check(mods ~= nil and mods.mass == 1.8, "AI's Plomb is always on")
+    G.teams[2].players[1].power = nil
+    check(ptq_ai_powerup(G, 2, "point", 1) == nil, "no power-up, no mods")
     log("done")
 end
 
@@ -647,6 +818,58 @@ function tests.m7 ()
     end
     wait(C.coch_view.hold + C.coch_view.expand_time + 0.4)
     shot("m7_marks")
+    log("done")
+end
+
+-- Player's landing spread: lobs land around the aimed point, within the
+-- marker's circle, wider the farther they fly
+function tests.spread ()
+    local C = petanque_config
+    ptq.autopilot = true
+    wait(0.3)
+    if (ptq.current ~= nil) then ptq_remove_ball(ptq.current) ptq.current = nil end
+    terrain:fill(TerrainMap.DIRT)
+    local function scatter (loft, power)
+        ptq_throw.loft = loft
+        local ox, oy, oz = ptq_throw_origin(loft)
+        local _, lx, ly = sim:predict(ox, oy, oz, 0, ptq_throw_speed(power, loft), C.lofts[loft].angle, 0, nil, "flight")
+        local spread = ptq_throw_spread(ox, oy, lx, ly)
+        local worst, sum, n = 0, 0, 8
+        for k = 1, n do
+            local b = ptq_new_ball("boule", 1, 1)
+            ptq_throw.ready = b
+            ptq_throw.spin = 0
+            ptq_throw.forced = { power = power, angle = 0, release = true }
+            coroutine.yield()
+            local land
+            local t = elapsed + 5
+            repeat
+                coroutine.yield()
+                for _, e in ipairs(ptq.events) do if (e.type == "land" and e.id == b.id) then land = e end end
+            until (land ~= nil or elapsed > t)
+            local x, y = land and land.x or 99, land and land.y or 99
+            local d = math.sqrt((x - lx) ^ 2 + (y - ly) ^ 2)
+            worst, sum = math.max(worst, d), sum + d
+            ptq_throw.ready = nil
+            ptq_remove_ball(b)
+        end
+        log("%s, power %.2f: lands %.2f m out, spread %.2f m, off by %.2f avg, %.2f worst",
+            C.lofts[loft].name, power, lx - ox, spread, sum / n, worst)
+        return spread, worst, sum / n
+    end
+    local s_near, w_near = scatter(3, 0.35)
+    local s_far, w_far, avg_far = scatter(3, 0.8)
+    check(s_far > s_near * 1.5, "spread grows with the distance")
+    check(w_near <= s_near + 0.03 and w_far <= s_far + 0.03, "landings within the spread")
+    check(avg_far > 0.02, "long lobs are not exact")
+    ptq_throw.loft = 3
+    ptq_throw.ready = ptq_new_ball("boule", 1, 1)
+    ptq_throw.forced = { power = 0.8, angle = 0 }
+    wait(0.3)
+    while (ptq_view_busy()) do coroutine.yield() end
+    log("marker alpha %.2f", ptq_land_marker.alpha)
+    check(ptq_land_marker.alpha < C.throw.marker_alpha[1] - 0.2, "far marker is fainter")
+    shot("spread_marker")
     log("done")
 end
 
