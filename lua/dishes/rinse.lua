@@ -83,6 +83,7 @@ function dsh_rinse_receive (d)
     S.from_x = d.x
     S.last_u, S.last_v = nil, nil
     set_phase(S, "enter")
+    dsh_sfx("slide", dsh_sfx_volume("rinse"))
 end
 
 function dsh_rinse_busy ()
@@ -166,6 +167,9 @@ function dsh_rinse_update (dt, cursor)
         if (wx == nil or gx == nil) then cursor = nil end
     end
     local held = cursor ~= nil and cursor.held
+    -- (the water: a burst when it starts, then running)
+    if (held and not S.spraying) then dsh_sfx("splash", dsh_sfx_volume("rinse")) end
+    dsh_sfx_stream("rinse", "spray", held, dsh_sfx_volume("rinse"))
     S.spraying = held
 
     if (held)
@@ -200,12 +204,16 @@ function dsh_rinse_update (dt, cursor)
             S.last_u, S.last_v = nil, nil
         end
         -- (foam hanging over the rim too)
-        dsh_foam_wash(d, u, v, R.foam_radius)
+        if (dsh_foam_wash(d, u, v, R.foam_radius) > 0)
+        then
+            dsh_sfx("pop", dsh_sfx_volume("rinse") * 0.7, C.sounds.pop_gap)
+        end
         if (dsh_foam_count(d) == 0)
         then
             d.state = "rinsed"
             S.last_u, S.last_v = nil, nil
             set_phase(S, "done")
+            dsh_sfx("done", dsh_sfx_volume("rinse"))
         end
     else
         S.last_u, S.last_v = nil, nil

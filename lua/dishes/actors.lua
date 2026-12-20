@@ -154,15 +154,20 @@ function dsh_actors_assign ()
     for st, a in pairs(dsh_owner) do set[st](a.hand, a.index) end
 end
 
--- Two characters swap their stations (the role bar): their panels swap
--- places (kept in the stations' order), each one goes to its new stations
+-- Two characters swap places (the role bar): each one takes the other's
+-- stations, view & panel as they are (nothing moves, the round goes on);
+-- only who's there changes: the chibis, the hands & arms, the player's
+-- control
 function dsh_actors_swap (a, b)
     if (a == b) then return end
     a.roles, b.roles = b.roles, a.roles
+    a.view, b.view = b.view, a.view
+    a.slot_pos, b.slot_pos = b.slot_pos, a.slot_pos
+    a.idle, b.idle = b.idle, a.idle
     a.brain, b.brain = nil, nil
-    a.idle, b.idle = 0, 0
+    -- (the player's view, for the single view's API)
+    dsh_view = dsh_player.view
     dsh_actors_assign()
-    for _, x in ipairs({ a, b }) do dsh_actor_go(x, x.roles[1]) end
 end
 
 -- Nothing to do: none of its stations has a dish or a queue
@@ -260,8 +265,10 @@ local function layout (ww, wh, dt)
         end
     end
     for i, sep in ipairs(dsh_separators or {}) do
-        sep.scaling = vec3.new(6, wh, 1)
-        sep.translation = vec3.new(-ww / 2 + math.floor(i * ww / n), 0, 0.05)
+        -- (from under the time, centered at the top)
+        local top = 64
+        sep.scaling = vec3.new(6, wh - top, 1)
+        sep.translation = vec3.new(-ww / 2 + math.floor(i * ww / n), -top / 2, 0.05)
     end
 end
 

@@ -18,8 +18,10 @@ dsh_chibi = {
 }
 
 local function text_plane (s, size)
-    -- (tall enough for the letters' tails & the outline)
-    local area = TR.Area.new(math.floor(size * 8), math.floor(size * 2.4))
+    -- (tall enough for the letters' tails & the outline; no wider than the
+    -- text: a text's box is invisible but writes depth, it would cut what's
+    -- drawn after it, e.g. the right pile under a sleeping helper's "z"s)
+    local area = TR.Area.new(math.floor(size * (#s * 0.7 + 1.5)), math.floor(size * 2.4))
     local fmt = TR.Fmt.new()
     fmt.charsize = size
     fmt.alignment = TR.Alignment.Center
@@ -99,10 +101,12 @@ function dsh_chibi_update (dt, ww, wh)
         then
             B.drag = { chibi = c, dx = c.x - px, dy = c.y - py }
             B.capture = true
+            dsh_sfx("pick")
         end
     end
     if (released)
     then
+        local swapped = false
         if (B.drag ~= nil and px ~= nil)
         then
             local from = B.drag.chibi
@@ -117,11 +121,13 @@ function dsh_chibi_update (dt, ww, wh)
                     then
                         dsh_actors_swap(from.actor, c.actor)
                         B.swapped = (B.swapped or 0) + 1
+                        swapped = true
                         break
                     end
                 end
             end
         end
+        if (B.capture) then dsh_sfx(swapped and "swap" or "drop") end
         B.capture = false
     end
 

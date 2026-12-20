@@ -68,6 +68,8 @@ local function repark (station)
     end
 end
 
+-- The round over: the best time kept, the result for the finish popup &
+-- the story (see finish.lua)
 local function finish ()
     local R = dsh_round
     R.finished = true
@@ -76,6 +78,9 @@ local function finish ()
         R.record = true
         game.vars[best_key] = math.floor(R.time * 10 + 0.5)
     end
+    game.vars.dishes_last_time = math.floor(R.time * 10 + 0.5)
+    dsh_sfx("finish")
+    R.result = { time = R.time, record = R.record, best = R.best, mode = dsh_mode, count = C.dish_count }
 end
 
 -- Stations' hooks
@@ -144,6 +149,7 @@ dsh_rinse.on_done = passer("rinse", "rinsed")
 dsh_dry.on_done = function (d)
     local R = dsh_round
     R.dried = R.dried + 1
+    dsh_sfx("clink", dsh_sfx_volume("dry"))
     if (not dsh_split and R.on_left_pile ~= nil) then R.on_left_pile(R.dried) end
     if (R.on_put_away ~= nil) then R.on_put_away(d, R.dried) end
     if (dsh_round_over()) then finish() end

@@ -73,6 +73,7 @@ local function take_next (S)
     S.travel = 0
     dsh_dish_place(d, S.x - W.slide_dist, 0, 0)
     set_phase(S, "enter")
+    dsh_sfx("slide", dsh_sfx_volume("wash"))
 end
 
 function dsh_wash_coverage ()
@@ -132,13 +133,18 @@ function dsh_wash_update (dt, cursor)
             -- Foam: one particle every cells_per_blob cells newly cleaned
             -- (spread over the dish as it gets clean; none scrubbing a
             -- clean spot again), the first touch leaving one at once
-            if (#d.foam == 0 and cleaned > 0) then dsh_foam_spawn(d, u, v) end
+            if (#d.foam == 0 and cleaned > 0)
+            then
+                dsh_foam_spawn(d, u, v)
+                dsh_sfx("pop", dsh_sfx_volume("wash"), C.sounds.pop_gap)
+            end
             S.travel = S.travel + cleaned
             local every = C.foam.cells_per_blob
             while (S.travel >= every)
             do
                 S.travel = S.travel - every
                 dsh_foam_spawn(d, u, v)
+                dsh_sfx("pop", dsh_sfx_volume("wash"), C.sounds.pop_gap)
             end
             S.last_u, S.last_v = u, v
             scrubbing = true
@@ -150,6 +156,7 @@ function dsh_wash_update (dt, cursor)
             d.state = "scrubbed"
             S.last_u, S.last_v = nil, nil
             set_phase(S, "done")
+            dsh_sfx("done", dsh_sfx_volume("wash"))
         end
     else
         S.last_u, S.last_v = nil, nil
@@ -167,8 +174,12 @@ function dsh_wash_update (dt, cursor)
     if (S.hand_x == nil) then S.hand_x, S.hand_y = tx, ty end
     local follow = 1 - math.exp(-dt * 30)
     local mx = (tx - S.hand_x) * follow
+    local my = (ty - S.hand_y) * follow
     S.hand_x = S.hand_x + mx
-    S.hand_y = S.hand_y + (ty - S.hand_y) * follow
+    S.hand_y = S.hand_y + my
+    -- (the sponge's sound while it scrubs & moves)
+    local speed = math.sqrt(mx * mx + my * my) / math.max(dt, 1e-3)
+    dsh_sfx_stream("wash", "scrub", scrubbing and speed > C.sounds.move_speed, dsh_sfx_volume("wash"))
     local target_wobble = scrubbing and math.max(-14, math.min(14, mx * 0.6)) or 0
     S.wobble = S.wobble + (target_wobble - S.wobble) * (1 - math.exp(-dt * 12))
     local press = held and 0.94 or 1

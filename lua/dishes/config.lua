@@ -278,6 +278,48 @@ dishes_config = {
         marker_size = 34,
     },
 
+    -- Sound effects (see sounds.lua): files of folder (relative to
+    -- resources/sounds/), each sound one of its files at random, its volume
+    -- (0-100); continuous ones (scrub, spray, towel) a grain every `every`
+    -- seconds while it lasts (about a grain's length: no overlapping). The helpers' stations: helper_volume times
+    -- quieter. Scrubbing & wiping only sound with the hand moving faster
+    -- than move_speed (world units/s); pops at most every pop_gap seconds.
+    sounds = {
+        folder = "../assets/dishes/sounds/",
+        -- Every sound's volume times this (the whole minigame's level)
+        master = 0.1,
+        helper_volume = 0.4,
+        move_speed = 120,
+        pop_gap = 0.16,
+        list = {
+            scrub  = { files = { "scrub_1.wav", "scrub_2.wav", "scrub_3.wav" }, volume = 70, every = 0.19 },
+            spray  = { files = { "spray_1.wav", "spray_2.wav", "spray_3.wav" }, volume = 55, every = 0.22 },
+            splash = { files = { "splash.wav" }, volume = 70 },
+            towel  = { files = { "towel_1.wav", "towel_2.wav", "towel_3.wav" }, volume = 60, every = 0.15 },
+            pop    = { files = { "pop_1.wav", "pop_2.wav", "pop_3.wav" }, volume = 45 },
+            slide  = { files = { "slide.wav" }, volume = 45 },
+            clink  = { files = { "clink.wav" }, volume = 80 },
+            done   = { files = { "done.wav" }, volume = 65 },
+            finish = { files = { "finish.wav" }, volume = 80 },
+            pick   = { files = { "pick.wav" }, volume = 60 },
+            drop   = { files = { "drop.wav" }, volume = 55 },
+            swap   = { files = { "swap.wav" }, volume = 70 },
+        },
+    },
+
+    -- Finish popup (see finish.lua): shown delay seconds after the last
+    -- dish, popping in over pop_time; the game dimmed under it (alpha); its
+    -- card's & button's size (pixels)
+    finish = {
+        delay = 0.9,
+        pop_time = 0.35,
+        dim = 0.45,
+        width = 720,
+        height = 460,
+        button_width = 260,
+        button_height = 70,
+    },
+
     -- Camera sliding from one station to the next (1 player), seconds
     view = {
         slide_time = 0.7,

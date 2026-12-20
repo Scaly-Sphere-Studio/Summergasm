@@ -2,9 +2,21 @@
 -- same world: wash (hand & sponge: scrubs the dirt off, leaves foam), rinse
 -- (spray gun: washes the foam off, wets the dish), dry (towel: wipes it dry,
 -- then it's put away). Game modes (dishes_mode, set before loading
--- the scene; 1, 2, 3 in game): 1 player alone, the camera sliding between
--- the stations; 2 or 3 characters in split screen, the others AI helpers
--- (see actors.lua & ai.lua).
+-- the scene, by the story or the menu's test buttons): 1 player alone, the
+-- camera sliding between the stations; 2 or 3 characters in split screen,
+-- the others AI helpers (see actors.lua & ai.lua).
+--
+-- Story: set before load_scene("dishes"), all optional:
+--   dishes_mode = 1 | 2 | 3       characters (default 1)
+--   dishes_count = n              dishes in the round (default config.dish_count)
+--   dishes_player_hand = "left"   the player's hand
+--   dishes_on_finished = function (result) ... end
+--       called when the player closes the finish popup (every dish put
+--       away), result = { time (seconds), record (beat the best), best
+--       (the best before, nil: none), mode, count }: the story goes on from
+--       there. Not set: back to the menu. Also game.vars.dishes_last_time
+--       (tenths of seconds) & the best per mode & count:
+--       game.vars.dishes_best_<mode>p_<count>.
 -- Modules: lua/dishes/*.lua, run in this scene's environment (dsh_require).
 -- Tuning: lua/dishes/config.lua. Art: resources/assets/dishes/ (placeholders
 -- drawn in Lua until it exists, see lua/dishes/textures.lua).
@@ -29,6 +41,8 @@ then
     end
     dsh_require("config")
     local C = dishes_config
+    -- (the story may set the round's size: dishes_count)
+    if (type(dishes_count) == "number" and dishes_count >= 1) then C.dish_count = math.floor(dishes_count) end
     dsh_mode = C.modes[dishes_mode or 1] and (dishes_mode or 1) or 1
 
     dsh_require("textures")
@@ -36,6 +50,7 @@ then
     -- Characters, their cameras & views (2 or 3: split screen); every
     -- plane of the world goes into all their views (dsh_add)
     dsh_require("actors")
+    dsh_require("sounds")
 
     -- Limbs: arms, sleeves, hoses, the water's stream... long strips of
     -- color from a point (a hand's sprite can't hold them whole, they'd end
@@ -119,6 +134,12 @@ then
         dry = "Maintenir le clic et frotter : essuyer    -    L : gaucher / droitier",
     }
     dsh_ui = GL.PlaneRenderer.new(dsh_ui_cam, true)
+    -- (its own depth: else the 3D scene's, drawn before, cuts the UI where
+    -- its planes are near the camera, e.g. an arm over the right pile)
+    if (not pcall(function () dsh_ui.clear_depth_buffer = true end))
+    then
+        print(filename, "PlaneRenderer.clear_depth_buffer not bound: the UI may be cut by the scene")
+    end
     -- (the panels first: the UI draws its planes in order)
     local planes = dsh_actors_attach()
     table.insert(planes, dsh_status.plane)
@@ -133,15 +154,11 @@ then
     -- Role bar (split screen): chibis to swap the characters' stations
     dsh_require("chibi")
     dsh_chibi_init()
+    -- The finish popup, once every dish is put away
+    dsh_require("finish")
 
     -- Who owns which station (the mode's roles), their hands
     dsh_actors_assign()
-
-    -- Starts again in mode n (1, 2, 3)
-    function dsh_restart (n)
-        _G.dishes_mode = n
-        reload_scene()
-    end
 
     if (dishes_autotest ~= nil) then dsh_require("autotest") end
     print(filename, "init end")
@@ -160,15 +177,14 @@ then
     then
         dsh_set_player_hand(dsh_player.hand == "left" and "right" or "left")
     end
-    for n, key in ipairs({ GL.KEY_1, GL.KEY_2, GL.KEY_3 }) do
-        if (window:keyIsPressed(key) and C.modes[n] ~= nil) then dsh_restart(n) end
-    end
 
     -- Characters go where their work is; each station gets its owner's
     -- cursor once there (the player's mouse, a helper's AI)
     dsh_actors_update(dt, ww, wh)
-    -- (the role bar holds the pointer while a chibi is picked up)
-    local bar = dsh_chibi_update(dt, ww, wh)
+    -- (the finish popup, then the role bar, hold the pointer: no scrubbing
+    -- under them)
+    local popup = dsh_finish_update(dt, ww, wh)
+    local bar = popup or dsh_chibi_update(dt, ww, wh)
     local function cursor_for (station)
         local a = dsh_owner[station]
         if (a == nil or a.view.station ~= station or not dsh_actor_settled(a)) then return nil end
@@ -203,20 +219,9 @@ then
     local at = dsh_view.station
     local R = dsh_round
     local status
-    if (dsh_round_over())
-    then
-        status = string.format("Terminé !  %d / %d en %s", R.dried, C.dish_count, dsh_format_time(R.time))
-        if (R.record and R.best ~= nil)
-        then
-            status = status .. string.format("    -    Record battu ! (avant : %s)", dsh_format_time(R.best))
-        elseif (R.best ~= nil)
-        then
-            status = status .. string.format("    -    Record : %s", dsh_format_time(R.best))
-        end
-    else
-        -- The score: the time until every dish is put away, centered
-        status = dsh_format_time(R.time)
-    end
+    -- The score: the time until every dish is put away, centered (the
+    -- results: the finish popup)
+    status = dsh_format_time(R.time)
     -- Each panel's step (who's who: the chibis & the player's marker)
     for _, a in ipairs(dsh_actors) do
         dsh_actors_label(a, dsh_round_over() and "" or step(a.view.station))
@@ -228,23 +233,20 @@ then
     end
     local hint = dsh_hints[at] or ""
     if (dsh_split) then hint = hint .. "    -    Glisser un perso sur un autre : échanger les postes" end
-    if (dsh_round_over())
-    then
-        hint = "R : rejouer    -    1 / 2 / 3 : mode    -    Échap : menu"
-        if (window:keyIsPressed(GL.KEY_R)) then reload_scene() end
-    end
+    if (dsh_round_over()) then hint = "" end
     if (hint ~= dsh_hint.value)
     then
         dsh_hint.value = hint
         dsh_hint.area.string = hint
     end
-    dsh_status.plane.translation = vec3.new(0, wh / 2 - dsh_status.h / 2 - 16, 0)
+    -- (over the split screen panels, drawn before them at height 0)
+    dsh_status.plane.translation = vec3.new(0, wh / 2 - dsh_status.h / 2 - 16, 0.5)
     -- (split screen: at the top, the bottom is the role bar's)
     if (dsh_split)
     then
-        dsh_hint.plane.translation = vec3.new(0, wh / 2 - 140, 0)
+        dsh_hint.plane.translation = vec3.new(0, wh / 2 - 140, 0.5)
     else
-        dsh_hint.plane.translation = vec3.new(0, -wh / 2 + dsh_hint.h / 2 + 24, 0)
+        dsh_hint.plane.translation = vec3.new(0, -wh / 2 + dsh_hint.h / 2 + 24, 0.5)
     end
 
     dsh_actors_render()

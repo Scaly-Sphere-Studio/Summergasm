@@ -387,6 +387,7 @@ function tests.m3 ()
     check(dsh_dish_coverage(d, "dry") >= D.done_at, string.format("dry up to %d %%", D.done_at * 100))
     shot("m3_dry")
     check(wait_until(function () return dsh_round.dried == 1 end, 3), "dish 1 put away")
+    check(dsh_ui.clear_depth_buffer == true, "the UI has its own depth (the scene's arms can't cut the piles)")
     check(dsh_dry.dish == nil, "the cloth is free")
     check(wait_until(function () return at("wash") end, 4), "the camera goes back to the sink")
     check(wait_until(function () return dsh_wash.phase == "work" and dsh_wash.dish ~= d end, 3),
@@ -487,6 +488,8 @@ function tests.m5 ()
         if (a.sub ~= nil and (a.sub.width ~= a.panel.w or a.sub.height ~= wh)) then tiled = false end
     end
     check(tiled and x == ww, "the panels fill the window side by side")
+    check(dsh_status.plane.translation.z > 0 and dsh_hint.plane.translation.z > 0,
+        "the time & the hint are over the panels")
     local owned = true
     for i, a in ipairs(dsh_actors) do
         for _, r in ipairs(roles[i]) do
@@ -658,6 +661,8 @@ function tests.m6 ()
 
     -- Dropped on the last helper: swap
     local old_mine, old_helper = dsh_player.roles, helper.roles
+    local x0_mine, x0_helper = dsh_player.panel.x0, helper.panel.x0
+    local cam_helper = helper.cam.position.x
     cx, cy = to_window(mine.x, mine.y)
     dsh_input_override = { cx = cx, cy = cy, held = true }
     wait(0.1)
@@ -669,6 +674,14 @@ function tests.m6 ()
     coroutine.yield()
     coroutine.yield()
     check(dsh_player.roles == old_helper and helper.roles == old_mine, "dropped on a helper: their stations swap")
+    wait(0.05)
+    check(dsh_player.panel.x0 == x0_helper and helper.panel.x0 == x0_mine,
+        "the panels stay in place: each character in the other's")
+    check(math.abs(dsh_player.cam.position.x - cam_helper) < 1, "the view stays: no camera travel")
+    check((dsh_sfx_log.pick or 0) >= 2 and (dsh_sfx_log.drop or 0) >= 1 and (dsh_sfx_log.swap or 0) >= 1,
+        "picking, dropping back & swapping chibis sound")
+    check(dsh_sfx_volume(helper.roles[1]) == C.sounds.helper_volume and dsh_sfx_volume(dsh_player.roles[1]) == 1,
+        "a helper's station is quieter than the player's")
     local ok = true
     for _, r in ipairs(dsh_player.roles) do if (dsh_owner[r] ~= dsh_player) then ok = false end end
     for _, r in ipairs(helper.roles) do if (dsh_owner[r] ~= helper) then ok = false end end
@@ -676,10 +689,9 @@ function tests.m6 ()
     check(dsh_wash.hand_side == dsh_owner.wash.hand and dsh_wash.who == dsh_owner.wash.index
         and dsh_dry.hand_side == dsh_owner.dry.hand and dsh_dry.who == dsh_owner.dry.index,
         "the hands & arms follow their owners")
-    wait(C.chibi.swap_time * 0.4)
+    check(dsh_view.station == dsh_player.roles[1] and dsh_actor_settled(dsh_player),
+        "the player is at once at its new station (nothing travels)")
     shot("m6_swapping")
-    check(wait_until(function () return dsh_actor_settled(dsh_player) and dsh_view.station == dsh_player.roles[1] end, 4),
-        "the player goes to its new station")
     wait(C.chibi.swap_time * 2)
     local ordered = true
     local step_of = { wash = 1, rinse = 2, dry = 3 }
@@ -719,6 +731,62 @@ function tests.m6 ()
     wait(0.5)
     shot("m6_end")
     log("done")
+end
+
+-- M7: sounds & the story's hooks. Every sound's files are in the assets;
+-- a round plays the scrubbing, the foam's pops, the water, the towel, the
+-- slides, the chimes, the clinks & the finish; the story's
+-- dishes_on_finished gets the result, game.vars the time.
+function tests.m7 ()
+    local files = {}
+    for _, f in ipairs(list_assets("dishes/sounds")) do files[f] = true end
+    local missing = {}
+    for name, e in pairs(C.sounds.list) do
+        for _, f in ipairs(e.files) do
+            if (not files[f]) then table.insert(missing, f) end
+        end
+    end
+    check(#missing == 0, "every sound file is in resources/assets/dishes/sounds/ " .. table.concat(missing, " "))
+    local got = nil
+    dishes_on_finished = function (result) got = result end
+    play_round()
+    check(got == nil, "the story isn't told before the finish popup is closed")
+    check(wait_until(function () return dsh_finish.shown and dsh_finish.age > C.finish.pop_time end, 3),
+        "the finish popup shows")
+    shot("m7_finish")
+    -- Closed with its button: pressed & released over it
+    local bx, by = dsh_finish_button_window()
+    dsh_input_override = { cx = bx, cy = by, held = true }
+    wait(0.1)
+    dsh_input_override = { cx = bx, cy = by, held = false }
+    wait(0.1)
+    check(dsh_finish.closed, "its button closes it")
+    local L = dsh_sfx_log
+    local parts = {}
+    for _, n in ipairs({ "scrub", "pop", "splash", "spray", "towel", "slide", "done", "clink", "finish" }) do
+        table.insert(parts, string.format("%s %d", n, L[n] or 0))
+        check((L[n] or 0) > 0, "the round plays " .. n)
+    end
+    log("sounds: %s", table.concat(parts, ", "))
+    check(got ~= nil and math.abs(got.time - dsh_round.time) < 1e-6 and got.count == C.dish_count,
+        "closing it: the story's dishes_on_finished gets the result (else: the menu)")
+    check(game.vars.dishes_last_time == math.floor(dsh_round.time * 10 + 0.5), "game.vars keeps the time")
+    log("done")
+end
+
+-- Finish without a story: closing the popup goes back to the menu (the
+-- scene unloads: watch the log for the menu loading)
+function tests.finish_menu ()
+    dishes_on_finished = nil
+    play_round()
+    wait_until(function () return dsh_finish.shown and dsh_finish.age > C.finish.pop_time end, 3)
+    log("closing the popup")
+    local bx, by = dsh_finish_button_window()
+    dsh_input_override = { cx = bx, cy = by, held = true }
+    wait(0.1)
+    dsh_input_override = { cx = bx, cy = by, held = false }
+    wait(0.5)
+    log("still here: FAIL")
 end
 
 co = coroutine.create(tests[test] or function () log("unknown test %s", tostring(test)) end)

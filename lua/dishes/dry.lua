@@ -66,6 +66,7 @@ function dsh_dry_receive (d)
     S.from_x = d.x
     S.last_u, S.last_v = nil, nil
     set_phase(S, "enter")
+    dsh_sfx("slide", dsh_sfx_volume("dry"))
 end
 
 function dsh_dry_busy ()
@@ -142,6 +143,7 @@ function dsh_dry_update (dt, cursor)
             dsh_dish_clear(d, "wet")
             S.last_u, S.last_v = nil, nil
             set_phase(S, "done")
+            dsh_sfx("done", dsh_sfx_volume("dry"))
         end
     else
         S.last_u, S.last_v = nil, nil
@@ -158,8 +160,12 @@ function dsh_dry_update (dt, cursor)
     if (S.hand_x == nil) then S.hand_x, S.hand_y = tx, ty end
     local follow = 1 - math.exp(-dt * 30)
     local mx = (tx - S.hand_x) * follow
+    local my = (ty - S.hand_y) * follow
     S.hand_x = S.hand_x + mx
-    S.hand_y = S.hand_y + (ty - S.hand_y) * follow
+    S.hand_y = S.hand_y + my
+    -- (the towel's sound while it wipes & moves)
+    local speed = math.sqrt(mx * mx + my * my) / math.max(dt, 1e-3)
+    dsh_sfx_stream("dry", "towel", wiping and speed > C.sounds.move_speed, dsh_sfx_volume("dry"))
     local target_wobble = wiping and math.max(-12, math.min(12, mx * 0.5)) or 0
     S.wobble = S.wobble + (target_wobble - S.wobble) * (1 - math.exp(-dt * 12))
     local size = D.hand_size * (held and 0.95 or 1)
