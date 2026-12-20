@@ -310,6 +310,8 @@ void Painter::_compose()
     _compose_shader->setUniform("u_Ink", 1);
     _compose_shader->setUniform("u_Reveal", 2);
     _compose_shader->setUniform("u_Night", _night);
+    _compose_shader->setUniform("u_HiddenAlpha", _hidden_alpha);
+    _compose_shader->setUniform("u_InkOpacity", _ink_opacity);
     bindTexture(0, _target);
     bindTexture(1, _ink);
     bindTexture(2, _reveal);

@@ -1,0 +1,408 @@
+-- Scripted checks of the dishes scene, for development: run the game with
+--   SUMMERGASM_LUA="dishes_autotest='m1'" SUMMERGASM_SCENE=dishes
+-- It moves the cursor by itself (dsh_input_override: window pixels, the same
+-- path as the mouse), prints "AUTOTEST ..." lines, takes screenshots
+-- (screenshots/ of the working directory) and quits. Loaded by dishes.lua
+-- when dishes_autotest is set.
+
+local C = dishes_config
+local test = dishes_autotest
+local co
+local elapsed = 0
+
+local function log (fmt, ...)
+    print("AUTOTEST " .. string.format(fmt, ...))
+end
+local function wait (seconds)
+    local t = elapsed + seconds
+    while (elapsed < t) do coroutine.yield() end
+end
+local function wait_until (cond, timeout)
+    local t = elapsed + (timeout or 5)
+    while (not cond() and elapsed < t) do coroutine.yield() end
+    return cond()
+end
+local function shot (name)
+    log("screenshot %s", name)
+    screenshot()
+    coroutine.yield()
+    coroutine.yield()
+end
+local function check (cond, what)
+    log("%s %s", cond and "PASS" or "FAIL", what)
+end
+
+-- Cursor (window pixels) over a world point
+local function screen_of (x, y, z)
+    local ww, wh = window:getDimensions()
+    return world_to_screen(dsh_cam, vec3.new(x, y, z or 0), ww, wh)
+end
+local function cursor_at (x, y, held)
+    local cx, cy = screen_of(x, y)
+    dsh_input_override = { cx = cx, cy = cy, held = held }
+end
+local function release ()
+    if (dsh_input_override ~= nil) then dsh_input_override.held = false end
+end
+
+-- Sweeps the dish of a station (dsh_wash, dsh_rinse) with the cursor held:
+-- zigzag rows across its silhouette (width: share of each row's half
+-- width), from v_from to v_to (uv), speed in uv per second. Stops when the
+-- station is done with the dish.
+local function sweep (S, v_from, v_to, speed, row_step, width)
+    local d = S.dish
+    local r = d.radius_uv
+    local pts = {}
+    local row = 0
+    local v = v_from
+    while (v <= v_to + 1e-6)
+    do
+        local dv = v - 0.5
+        local half = math.sqrt(math.max(r * r - dv * dv, 0)) * (width or 0.95)
+        local a, b = 0.5 - half, 0.5 + half
+        if (row % 2 == 1) then a, b = b, a end
+        table.insert(pts, { a, v })
+        table.insert(pts, { b, v })
+        row = row + 1
+        v = v + row_step
+    end
+    local i, t = 1, 0
+    while (i < #pts and S.phase == "work" and S.dish == d)
+    do
+        local p, q = pts[i], pts[i + 1]
+        local len = math.sqrt((q[1] - p[1]) ^ 2 + (q[2] - p[2]) ^ 2)
+        t = t + (len > 0 and speed * dt / len or 1)
+        if (t >= 1) then t = 0 i = i + 1 end
+        local u = p[1] + (q[1] - p[1]) * math.min(t, 1)
+        local vv = p[2] + (q[2] - p[2]) * math.min(t, 1)
+        local wx, wy = dsh_dish_world(d, u, vv)
+        cursor_at(wx, wy, true)
+        coroutine.yield()
+    end
+    release()
+end
+local function scrub (v_from, v_to, speed, row_step)
+    sweep(dsh_wash, v_from, v_to, speed, row_step, 0.95)
+end
+-- Whole dish in the rinse, sweeping again while foam is left (3 times at most)
+local function rinse_all (speed)
+    local d = dsh_rinse.dish
+    for pass = 1, 3 do
+        if (dsh_rinse.phase ~= "work" or dsh_rinse.dish ~= d) then return end
+        sweep(dsh_rinse, 0.5 - d.radius_uv, 0.5 + d.radius_uv, speed, 0.07, 1.05)
+    end
+end
+
+-- Whole dish on the towel
+local function wipe_all (speed)
+    local d = dsh_dry.dish
+    for pass = 1, 3 do
+        if (dsh_dry.phase ~= "work" or dsh_dry.dish ~= d) then return end
+        sweep(dsh_dry, 0.5 - d.radius_uv, 0.5 + d.radius_uv, speed, 0.07, 1.0)
+    end
+end
+
+local function at (station)
+    return dsh_view.station == station and dsh_view_settled()
+end
+
+-- Plays the rest of the round, 1 player, whatever the station: scrubs,
+-- rinses, wipes. on_step(what, dish): after each step (screenshots)
+local function play_round (on_step)
+    local t = elapsed + C.dish_count * 40
+    while (not dsh_round_over() and elapsed < t)
+    do
+        if (at("wash") and dsh_wash.phase == "work")
+        then
+            local dd = dsh_wash.dish
+            scrub(0.5 - dd.radius_uv, 0.5 + dd.radius_uv, 6, 0.06)
+            if (on_step ~= nil) then on_step("wash", dd) end
+        elseif (at("rinse") and dsh_rinse.phase == "work")
+        then
+            local dd = dsh_rinse.dish
+            rinse_all(6)
+            if (on_step ~= nil) then on_step("rinse", dd) end
+        elseif (at("dry") and dsh_dry.phase == "work")
+        then
+            local dd = dsh_dry.dish
+            wipe_all(6)
+            if (on_step ~= nil) then on_step("dry", dd) end
+        else
+            coroutine.yield()
+        end
+    end
+    local R = dsh_round
+    check(dsh_round_over(), "the round is over")
+    check(R.washed == C.dish_count and R.rinsed == C.dish_count and R.dried == C.dish_count,
+        string.format("the %d dishes went through the 3 stations", C.dish_count))
+    wait(1)
+    check(dsh_wash.dish == nil and dsh_wash.phase == "empty", "the sink is empty at the end")
+    check(dsh_rinse.dish == nil and dsh_dry.dish == nil, "the rinse & the towel are empty at the end")
+end
+
+local tests = {}
+
+-- M1: the wash station. A dish slides in, strokes outside don't count,
+-- scrubbing cleans it & leaves foam on it, it leaves at done_at (its foam
+-- with it), the next one comes; then the whole round.
+function tests.m1 ()
+    check(dsh_wash.phase == "enter" or dsh_wash.phase == "work", "a dish enters the sink at start")
+    check(wait_until(function () return dsh_wash.phase == "work" end, 3), "the dish settles in the sink")
+    local d = dsh_wash.dish
+    log("dish 1: %s, %d cells", d.kind, d.layers.clean.grid.valid)
+    shot("m1_dirty")
+
+    -- Held outside the dish (the sink's corner): nothing
+    cursor_at(dsh_wash.x + C.dish_size * 0.62, C.dish_size * 0.55, true)
+    wait(0.3)
+    release()
+    check(dsh_wash_coverage() == 0, "holding outside the dish cleans nothing")
+
+    -- Not held over the dish: nothing
+    local wx, wy = dsh_dish_world(d, 0.5, 0.5)
+    cursor_at(wx, wy, false)
+    wait(0.2)
+    check(dsh_wash_coverage() == 0, "hovering cleans nothing")
+    check(#d.foam == 0, "no foam before scrubbing")
+
+    -- Half the dish
+    scrub(0.5 - d.radius_uv, 0.5, 2.5, 0.07)
+    local half = dsh_wash_coverage()
+    log("half scrubbed: coverage %.2f, %d foam particles", half, #d.foam)
+    check(half > 0.3 and half < C.wash.done_at, "scrubbing the top half cleans about half the dish")
+    check(dsh_wash.phase == "work", "a half scrubbed dish stays")
+    check(#d.foam > 3, "scrubbing leaves foam particles")
+    local top = true
+    for _, p in ipairs(d.foam) do
+        if (not dsh_dish_inside(d, p.u, p.v)) then top = false end
+    end
+    check(top, "the foam stays on the dish")
+    local foam_half = #d.foam
+    shot("m1_half")
+
+    -- The rest
+    scrub(0.5, 0.5 + d.radius_uv, 2.5, 0.07)
+    check(d.state == "scrubbed", "the dish is scrubbed")
+    check(dsh_wash.phase == "done" or dsh_wash.phase == "leave", "the scrubbed dish leaves")
+    log("dish 1 clean coverage %.2f, %d foam particles", dsh_dish_coverage(d, "clean"), #d.foam)
+    check(#d.foam <= C.foam.max, "foam particles capped per dish")
+    check(#d.foam > foam_half * 1.4, "the foam spreads over the second half too")
+    local low = 0
+    for _, p in ipairs(d.foam) do if (p.v > 0.5) then low = low + 1 end end
+    log("foam on the bottom half: %d / %d", low, #d.foam)
+    check(low >= #d.foam * 0.3, "foam over the whole dish, not bunched where scrubbing began")
+    shot("m1_scrubbed")
+    -- Leaving: the foam follows the dish
+    wait(C.wash.done_pause + C.wash.slide_out * 0.5)
+    local p1 = d.foam[1]
+    check(p1 ~= nil and math.abs(p1.plane.translation.x - dsh_dish_world(d, p1.u, p1.v)) < 1,
+        "the foam slides out with its dish")
+    check(wait_until(function () return dsh_round.washed == 1 end, 3), "dish 1 counted as washed")
+    check(dsh_rinse.dish == d, "dish 1 goes on to the rinse")
+    wait(0.2)
+    check(dsh_wash.dish == nil, "1 player: no new dish in the sink while one is at the rinse")
+
+    -- The whole round, faster
+    wait_until(function () return dsh_rinse.phase == "work" and dsh_view_settled() end, 4)
+    rinse_all(6)
+    play_round(function (what, dd)
+        if (what == "wash" and dd.kind == "glass" and dsh_round.washed == 4) then shot("m1_glass") end
+    end)
+    shot("m1_end")
+    log("done")
+end
+
+-- M2: the rinse. The scrubbed dish & the camera slide to the rinse;
+-- hovering or spraying beside the dish changes nothing on it (the water
+-- still splashes); spraying washes the foam away & wets the dish; it leaves
+-- once no foam is left & done_at is wet; the camera goes back to the sink
+-- for the next dish; then the whole round.
+function tests.m2 ()
+    check(wait_until(function () return dsh_wash.phase == "work" end, 3), "dish 1 in the sink")
+    local d = dsh_wash.dish
+    scrub(0.5 - d.radius_uv, 0.5 + d.radius_uv, 6, 0.06)
+    check(d.state == "scrubbed", "dish 1 scrubbed")
+    local foam0 = #d.foam
+    log("dish 1: %s, %d foam particles", d.kind, foam0)
+    check(wait_until(function () return dsh_view.station == "rinse" end, 3), "the camera heads to the rinse")
+    check(wait_until(function () return dsh_rinse.phase == "work" and dsh_view_settled() end, 3),
+        "the dish & the camera arrive at the rinse")
+    check(dsh_rinse.dish == d and math.abs(d.x - dsh_rinse.x) < 1, "the dish lies in the tub")
+    check(math.abs(dsh_cam.position.x - dsh_rinse.x) < 1, "the camera looks at the rinse")
+    check(dsh_foam_count(d) == foam0, "the foam came along")
+    shot("m2_arrived")
+
+    -- Hovering: nothing
+    local wx, wy = dsh_dish_world(d, 0.5, 0.5)
+    cursor_at(wx, wy, false)
+    wait(0.2)
+    check(dsh_rinse_coverage() == 0 and dsh_foam_count(d) == foam0, "hovering does nothing")
+    check(dsh_rinse.stream.plane.alpha == 0, "no stream while not held")
+
+    -- Spraying the tub, beside the dish: splashes only
+    cursor_at(dsh_rinse.x + C.dish_size * 0.6, -C.dish_size * 0.55, true)
+    wait(0.3)
+    check(dsh_splash_count() > 5, "the water splashes where it lands")
+    check(dsh_rinse.stream.plane.alpha > 0, "the stream shows while spraying")
+    check(dsh_rinse_coverage() == 0 and dsh_foam_count(d) == foam0, "spraying beside the dish leaves it as it is")
+    shot("m2_tub")
+    release()
+    wait(0.2)
+
+    -- Top half
+    sweep(dsh_rinse, 0.5 - d.radius_uv, 0.5, 2.5, 0.07, 1.05)
+    local half_foam, half_wet = dsh_foam_count(d), dsh_rinse_coverage()
+    log("half rinsed: %d foam left, wet %.2f", half_foam, half_wet)
+    check(half_foam < foam0 * 0.75 and half_foam > 0, "rinsing the top half washes part of the foam away")
+    check(half_wet > 0.3 and half_wet < 0.8, "rinsing the top half wets about half the dish")
+    check(dsh_rinse.phase == "work", "a half rinsed dish stays")
+    local low_left = true
+    for _, p in ipairs(d.foam) do
+        if (p.washed == nil and p.v < 0.5 - C.rinse.foam_radius) then low_left = false end
+    end
+    check(low_left, "the foam left is on the bottom half")
+    shot("m2_half")
+
+    -- The rest
+    rinse_all(2.5)
+    check(d.state == "rinsed", "the dish is rinsed")
+    check(dsh_foam_count(d) == 0, "no foam left")
+    log("dish 1 wet coverage %.2f", dsh_dish_coverage(d, "wet"))
+    shot("m2_rinsed")
+    check(wait_until(function () return dsh_round.rinsed == 1 end, 3), "dish 1 counted as rinsed")
+    check(wait_until(function () return at("dry") and dsh_dry.dish == d end, 3),
+        "the dish & the camera go on to the towel")
+
+    local sprayed = false
+    play_round(function (what, dd)
+        if (what == "wash" and dsh_round.washed == 3 and not sprayed)
+        then
+            -- At the rinse, half way: the water running
+            sprayed = true
+            wait_until(function () return at("rinse") and dsh_rinse.phase == "work" end, 4)
+            local g = dsh_rinse.dish
+            sweep(dsh_rinse, 0.5 - g.radius_uv, 0.5, 6, 0.07, 1.05)
+            local gx, gy = dsh_dish_world(g, 0.5, 0.62)
+            cursor_at(gx, gy, true)
+            wait(0.15)
+            shot("m2_spraying")
+            release()
+        end
+    end)
+    shot("m2_end")
+    log("done")
+end
+
+-- Hands: a left handed player. The sponge's arm & the gun (its arm, its
+-- hose) on the left of the cursor, the stream toward it; back to the right.
+function tests.hands ()
+    dsh_set_player_hand("left")
+    check(wait_until(function () return dsh_wash.phase == "work" end, 3), "dish 1 in the sink")
+    local d = dsh_wash.dish
+    local wx, wy = dsh_dish_world(d, 0.4, 0.45)
+    cursor_at(wx, wy, false)
+    wait(0.4)
+    local hand = dsh_wash.hand.translation
+    check(dsh_wash.hand_side == "left", "the sponge in the left hand")
+    check(dsh_wash.arm.plane.translation.x < hand.x - 50, "left hand: the arm comes from the left")
+    shot("hands_wash_left")
+    scrub(0.5 - d.radius_uv, 0.5 + d.radius_uv, 6, 0.06)
+    check(wait_until(function () return dsh_rinse.phase == "work" and dsh_view_settled() end, 4),
+        "dish 1 at the rinse")
+    local gx, gy = dsh_dish_world(d, 0.6, 0.5)
+    cursor_at(gx, gy, true)
+    wait(0.3)
+    local gun = dsh_rinse.gun.translation
+    check(dsh_rinse.hand_side == "left", "the gun in the left hand")
+    check(gun.x < gx - 50, "left hand: the gun on the left of the water")
+    check(dsh_rinse.hose.plane.translation.x < gun.x and dsh_rinse.arm.plane.translation.x < gun.x,
+        "left hand: arm & hose from the left")
+    shot("hands_rinse_left")
+    -- Back to the right, live
+    dsh_set_player_hand("right")
+    wait(0.3)
+    gun = dsh_rinse.gun.translation
+    check(dsh_rinse.hand_side == "right" and gun.x > gx + 50, "switched back: the gun on the right")
+    shot("hands_rinse_right")
+    release()
+    -- The towel in the left hand
+    dsh_set_player_hand("left")
+    rinse_all(6)
+    check(wait_until(function () return at("dry") and dsh_dry.phase == "work" end, 4), "dish 1 on the towel")
+    local tx, ty = dsh_dish_world(dsh_dry.dish, 0.6, 0.45)
+    cursor_at(tx, ty, true)
+    wait(0.3)
+    check(dsh_dry.hand_side == "left" and dsh_dry.arm.plane.translation.x < dsh_dry.hand.translation.x - 50,
+        "left hand: the towel's arm comes from the left")
+    shot("hands_towel_left")
+    release()
+    log("done")
+end
+
+-- M3: the dry. The rinsed dish & the camera slide to the towel; hovering or
+-- wiping beside the dish does nothing; wiping dries it; it stays until
+-- done_at, then slides out, put away; the camera goes back to the sink;
+-- then the whole round.
+function tests.m3 ()
+    local D = C.dry
+    check(wait_until(function () return dsh_wash.phase == "work" end, 3), "dish 1 in the sink")
+    local d = dsh_wash.dish
+    scrub(0.5 - d.radius_uv, 0.5 + d.radius_uv, 6, 0.06)
+    wait_until(function () return at("rinse") and dsh_rinse.phase == "work" end, 4)
+    rinse_all(6)
+    check(d.state == "rinsed" and dsh_foam_count(d) == 0, "rinsed: every bubble washed away")
+    check(wait_until(function () return at("dry") and dsh_dry.phase == "work" end, 4),
+        "the dish & the camera arrive at the towel")
+    check(math.abs(d.x - dsh_dry.x) < 1 and math.abs(dsh_cam.position.x - dsh_dry.x) < 1,
+        "the dish lies on the cloth, in view")
+    shot("m3_wet")
+
+    -- Hovering, wiping beside it: nothing
+    local wx, wy = dsh_dish_world(d, 0.5, 0.5)
+    cursor_at(wx, wy, false)
+    wait(0.2)
+    cursor_at(dsh_dry.x + C.dish_size * 0.62, -C.dish_size * 0.55, true)
+    wait(0.3)
+    release()
+    check(dsh_dry_coverage() == 0, "hovering or wiping beside the dish dries nothing")
+
+    -- Top half, then the rest
+    sweep(dsh_dry, 0.5 - d.radius_uv, 0.5, 2.5, 0.07, 1.0)
+    local half = dsh_dry_coverage()
+    log("half wiped: dry %.2f", half)
+    check(half > 0.3 and half < D.done_at, "wiping the top half dries about half the dish")
+    check(dsh_dry.phase == "work", "a half dry dish stays")
+    shot("m3_half")
+    wipe_all(2.5)
+    check(d.state == "dried", "the dish is dry")
+    log("dish 1 dry coverage %.2f", dsh_dish_coverage(d, "dry"))
+    check(dsh_dish_coverage(d, "dry") >= D.done_at, string.format("dry up to %d %%", D.done_at * 100))
+    shot("m3_dry")
+    check(wait_until(function () return dsh_round.dried == 1 end, 3), "dish 1 put away")
+    check(dsh_dry.dish == nil, "the cloth is free")
+    check(wait_until(function () return at("wash") end, 4), "the camera goes back to the sink")
+    check(wait_until(function () return dsh_wash.phase == "work" and dsh_wash.dish ~= d end, 3),
+        "dish 2 comes into the sink")
+
+    play_round()
+    shot("m3_end")
+    log("done")
+end
+
+co = coroutine.create(tests[test] or function () log("unknown test %s", tostring(test)) end)
+
+function dishes_autotest_step (dt_)
+    elapsed = elapsed + dt_
+    if (co == nil) then return end
+    local ok, err = coroutine.resume(co)
+    if (not ok)
+    then
+        log("ERROR %s", tostring(err))
+        co = nil
+        quit()
+    elseif (coroutine.status(co) == "dead")
+    then
+        co = nil
+        quit()
+    end
+end

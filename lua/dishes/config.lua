@@ -1,0 +1,226 @@
+-- Dishes minigame: tuning. Read by lua/dishes.lua & lua/dishes/*.lua as
+-- dishes_config (run in the scene's environment by dsh_require).
+--
+-- World units: the dish plane (z = 0) is seen view_height units high, the
+-- stations lie side by side along x (see stations).
+
+dishes_config = {
+    -- Dishes of a round (3 while testing; the game: 10)
+    dish_count = 3,
+    -- Dish kinds dealt in turn (see dish_types)
+    dish_cycle = { "plate", "plate", "bowl", "glass", "plate", "bowl" },
+
+    -- Game modes: characters on screen (1: you alone, the camera slides
+    -- between the stations; 2 & 3: split screen, the others are AI helpers)
+    -- and the stations each one owns at the start. Character 1 is the player.
+    modes = {
+        [1] = { roles = { { "wash", "rinse", "dry" } } },
+        [2] = { roles = { { "wash", "rinse" }, { "dry" } } },
+        [3] = { roles = { { "wash" }, { "rinse" }, { "dry" } } },
+    },
+
+    -- Characters (1: the player, the others AI helpers in modes 2 & 3) &
+    -- which hand they use: "right" or "left" (the player's can be set
+    -- before loading the scene: dishes_player_hand = "left"; L in game)
+    characters = {
+        { hand = "right" },
+        { hand = "left" },
+        { hand = "right" },
+    },
+
+    -- Stations: their center along x, side by side in the same world
+    stations = {
+        wash  = { x = 0 },
+        rinse = { x = 1600 },
+        dry   = { x = 3200 },
+    },
+
+    camera = {
+        fov = 40,
+        -- Units seen across the window's height at the dish plane
+        view_height = 820,
+    },
+
+    -- Art: files of resources/assets/ (see resources/assets/dishes/README.txt).
+    -- nil, or a file not there yet: a placeholder drawn in Lua (textures.lua)
+    assets = {
+        -- Brush stamps of the painters, per layer: their dark part, on white
+        brushes = {},   -- brushes.scrub = "dishes/brush_scrub.png"
+        foam_blobs = {},    -- foam_blobs[variant] = "dishes/foam_1.png"
+        -- Hands (right), & their left versions (else the placeholder)
+        hand_sponge = nil,
+        hand_sponge_left = nil,
+        hose = nil,
+        hose_left = nil,
+        hand_towel = nil,
+        hand_towel_left = nil,
+        dish = {},      -- dish[kind] = { dirty =, clean =, wet = }
+    },
+
+    -- Every dish is drawn on a square plane this big, its silhouette a disc
+    -- of radius (share of the half-size) per kind
+    dish_size = 460,
+    -- Pixels of the dish textures & painters (square)
+    texture_size = 512,
+    dish_types = {
+        plate = { radius = 0.96, stains = 9 },
+        bowl  = { radius = 0.80, stains = 7 },
+        glass = { radius = 0.58, stains = 4 },
+    },
+
+    -- Coverage: each dish keeps a grid of cells inside its silhouette, marked
+    -- by the strokes (the same ones the painters draw). A layer is done when
+    -- this share of the cells is covered.
+    coverage = {
+        cells = 24,
+    },
+
+    -- Station 1: hand & sponge. Scrubbing wipes the dirt off (the clean
+    -- dish painted over the dirty one) & leaves foam particles on the dish
+    wash = {
+        -- Stamp's height in the dish's uv (the painter's radius) & spacing
+        -- between stamps (share of the radius)
+        brush_radius = 0.17,
+        brush_spacing = 0.2,
+        -- Cells marked around each stamp (uv): about the brush's dark part
+        -- (the bubbles' cluster: ~0.8 of the stamp's height, squeezed to
+        -- 0.72 of it across)
+        reach = 0.06,
+        -- Share of the cells to scrub for the dish to be clean
+        done_at = 0.97,
+        -- Strokes' color (sRGB 0-1) & how much it shows over the clean dish
+        -- (0: only the clean dish where scrubbed)
+        color = { 1, 1, 1 },
+        ink = 0,
+        -- Hand: plane size, height above the dish (toward the camera)
+        hand_size = 300,
+        hand_z = 60,
+        -- Arm: from the wrist toward this angle (degrees, 0: right, y up;
+        -- mirrored for a left hand),
+        -- its width & the sleeve's (share of the hand's size: the sprite's
+        -- wrist is 0.4 of its half size wide), where the sleeve starts along
+        -- it (world units)
+        arm_angle = -55,
+        arm_width = 0.2,
+        sleeve_width = 0.27,
+        sleeve_from = 90,
+        -- Seconds: dish sliding in / out, pause once clean
+        slide_in = 0.45,
+        slide_out = 0.4,
+        done_pause = 0.35,
+        -- How far the dishes slide from / to (world units, along x)
+        slide_dist = 900,
+    },
+
+    -- Foam particles the sponge leaves on the dish (see foam.lua)
+    foam = {
+        -- One every this many cells newly cleaned (see coverage: a plate
+        -- has ~380, a glass ~140), never more than max per dish
+        cells_per_blob = 4,
+        max = 120,
+        -- Scattered around the sponge (uv), size (world units)
+        scatter = 0.06,
+        size_min = 55,
+        size_max = 105,
+        variants = 4,
+        -- Seconds to pop in; breathing (share of the size, radians/s)
+        pop_time = 0.25,
+        breathe = 0.04,
+        breathe_speed = 2.2,
+        -- Seconds to vanish once washed away (the hose) & how fast the
+        -- water pushes it off (uv per second, at first)
+        wash_time = 0.45,
+        wash_push = 0.9,
+    },
+
+    -- Station 2: the hose. Held down, the water hits under the cursor: it
+    -- washes the foam away & wets the dish (its wet layer). Done once every
+    -- foam particle is washed away.
+    rinse = {
+        -- Wet layer's stamp (uv) & spacing (share of the radius), cells
+        -- marked around each stamp (uv)
+        brush_radius = 0.24,
+        brush_spacing = 0.2,
+        reach = 0.085,
+        -- Foam washed away within this radius of the water (uv)
+        foam_radius = 0.1,
+        -- Gun: plane size, height above the dish; the nozzle's tip is
+        -- placed this far from the water's impact (world units, on screen:
+        -- the gun right of the cursor, left of it for a left hand)
+        hose_size = 260,
+        hose_z = 90,
+        nozzle_dx = 120,
+        nozzle_dy = 40,
+        -- Arm & hose: from the wrist & the grip, toward these angles
+        -- (degrees), widths (share of the gun's size), the sleeve's start
+        arm_angle = -40,
+        arm_width = 0.15,
+        sleeve_width = 0.21,
+        sleeve_from = 110,
+        hose_angle = -75,
+        hose_width = 0.065,
+        -- Stream's width (world units)
+        stream_width = 26,
+        -- Seconds: dish sliding in from the wash / out, pause once rinsed
+        slide_in = 0.6,
+        slide_out = 0.4,
+        done_pause = 0.4,
+        slide_dist = 900,
+    },
+
+    -- Station 3: the towel. Held down over the wet dish (on a cloth), the
+    -- towel dries it (its dry layer); at done_at the dish slides out, put
+    -- away.
+    dry = {
+        -- Dry layer's stamp (uv), spacing, cells marked around each stamp
+        brush_radius = 0.26,
+        brush_spacing = 0.2,
+        reach = 0.085,
+        done_at = 0.97,
+        -- Hand & towel (as the wash's hand)
+        hand_size = 320,
+        hand_z = 60,
+        arm_angle = -55,
+        arm_width = 0.19,
+        sleeve_width = 0.26,
+        sleeve_from = 90,
+        -- Seconds: sliding in from the rinse / out, pause once dry
+        slide_in = 0.6,
+        slide_out = 0.4,
+        done_pause = 0.35,
+        slide_dist = 900,
+    },
+
+    -- Water particles (see splash.lua): droplets bursting from the impact,
+    -- rings spreading on the dish
+    splash = {
+        pool = 160,
+        drops_per_second = 70,
+        drop_speed_min = 120,
+        drop_speed_max = 420,
+        drop_life_min = 0.3,
+        drop_life_max = 0.65,
+        drop_size_min = 7,
+        drop_size_max = 16,
+        ring_every = 0.12,
+        ring_life = 0.4,
+        ring_size = 130,
+    },
+
+    -- Camera sliding from one station to the next (1 player), seconds
+    view = {
+        slide_time = 0.7,
+    },
+
+    colors = {
+        skin = 0xf1c3a0,
+        sleeve = 0x4f7cc2,
+        hose = 0x3c9a4e,
+        wall_top = 0xbfe3e0,
+        wall_bottom = 0x8fc9c4,
+        counter = 0xe9dcc6,
+        sink = 0x9aa9b2,
+        sink_inner = 0x7d8d97,
+        water = 0xa9d4e6,
+    },
+}

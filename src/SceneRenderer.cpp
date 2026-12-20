@@ -33,6 +33,17 @@ void SceneRenderer::removeMesh(FoldingMap::Shared const& mesh)
     std::erase(_meshes, mesh);
 }
 
+void SceneRenderer::addDrawable(std::shared_ptr<SceneDrawable> drawable)
+{
+    if (drawable && std::find(_drawables.cbegin(), _drawables.cend(), drawable) == _drawables.cend())
+        _drawables.push_back(std::move(drawable));
+}
+
+void SceneRenderer::removeDrawable(std::shared_ptr<SceneDrawable> const& drawable)
+{
+    std::erase(_drawables, drawable);
+}
+
 void SceneRenderer::addScrollLayer(std::vector<SSS::GL::Plane::Shared> const& planes)
 {
     ScrollLayer layer;
@@ -445,6 +456,7 @@ namespace {
         float speed{ 0.f };
         glm::vec2 offset{ 0.f };
         float tilt{ 0.f };
+        float curve{ 1.f };
         std::chrono::steady_clock::time_point last{ std::chrono::steady_clock::now() };
 
         // Offset advanced to now
@@ -521,6 +533,18 @@ void SceneRenderer::setRollTilt(std::shared_ptr<SSS::GL::PlaneBase> const& plane
 {
     if (plane)
         get_roll(plane).tilt = std::isfinite(angle) ? angle : 0.f;
+}
+
+void SceneRenderer::setSphereCurve(std::shared_ptr<SSS::GL::PlaneBase> const& plane, float curve)
+{
+    if (plane)
+        get_roll(plane).curve = std::isfinite(curve) ? std::clamp(curve, 0.f, 1.f) : 1.f;
+}
+
+float SceneRenderer::getSphereCurve(std::shared_ptr<SSS::GL::PlaneBase> const& plane)
+{
+    PlaneRoll const* roll = plane ? find_roll(plane.get()) : nullptr;
+    return roll ? roll->curve : 1.f;
 }
 
 void SceneRenderer::resetRoll(std::shared_ptr<SSS::GL::PlaneBase> const& plane)
@@ -1117,7 +1141,8 @@ void SceneRenderer::_buildBatches()
         }
         instance.blur_clamp = blur_clamp.value_or(scroll_tiles.contains(plane.get())) ? 1 : 0;
         if (PlaneRoll* roll = find_roll(plane.get()); roll && roll->sphere)
-            instance.roll = glm::vec4(roll->advance(), 1.f, roll->tilt);
+            // z: 1 + the curve (> 0.5: a sphere, see lit_plane.frag)
+            instance.roll = glm::vec4(roll->advance(), 1.f + roll->curve, roll->tilt);
 
         // Planes without texture keep their instance (discarded by the shaders)
         if (auto const texture = plane->getTexture()) {
@@ -2032,6 +2057,16 @@ void SceneRenderer::_renderLit(SSS::GL::Shaders& shader)
     if (!_mesh_draws.empty() && _lit_mesh_shaders.update()) {
         set_uniforms(*_lit_mesh_shaders.shaders);
         _drawMeshes(*_lit_mesh_shaders.shaders, false);
+        shader.use();
+        _vao.bind();
+    }
+    // Custom geometry (e.g. grass), depth tested & written like the opaque texels
+    if (!_drawables.empty()) {
+        for (auto const& drawable : _drawables)
+            drawable->drawScene(vp, view, viewport);
+        glDisable(GL_BLEND);
+        glDepthMask(GL_TRUE);
+        glActiveTexture(GL_TEXTURE0);
         shader.use();
         _vao.bind();
     }

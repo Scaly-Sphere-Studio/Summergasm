@@ -597,6 +597,7 @@ static std::map<std::string, LuaCommandHelp> const lua_commands_help{
     { "game.load",          { "[name]",       "Load the game values of saves/<name>.json, default: save" } },
     { "game.reset",         { "",             "Erase every game value (game.vars)" } },
     { "list_assets",        { "folder",       "Sorted file names in resources/assets/<folder>, empty if missing" } },
+    { "asset_time",         { "path",         "Last write of resources/assets/<path> (a number to compare), nil if missing" } },
     { "console_set_env",    { "scene_name", "Run console commands in a running scene's env" } },
     { "console_reset_env",  { "",           "Run console commands in the global env" } },
     // Depth of field of every SceneRenderer of the window, distances from the camera
@@ -1145,6 +1146,15 @@ bool setup_lua()
     lua["list_assets"] = [](std::string const& folder) {
         return sol::as_table(mylua_list_assets(folder));
     };
+    // Last write of resources/assets/<path> (an opaque number, compare it to
+    // tell a saved file), nil if missing
+    lua["asset_time"] = [](std::string const& path) -> sol::optional<double> {
+        std::error_code ec;
+        auto const time = std::filesystem::last_write_time(g->assets_folder + path, ec);
+        if (ec)
+            return sol::nullopt;
+        return static_cast<double>(time.time_since_epoch().count());
+    };
     lua["menu"] = [](sol::optional<sol::table> opts) {
         return !lua_switch_scene(opts, []() { return mylua_return_to_menu(); });
     };
@@ -1299,6 +1309,35 @@ bool setup_lua()
     lua["screenshot"] = []() { if (g->window) g->window->saveScreenshot(); };
     lua["quit"] = []() { if (g->window) glfwSetWindowShouldClose(g->window->getGLFWwindow(), GLFW_TRUE); };
 
+    // GL.Shake: SSS::ShakeGenerator (camera shake, see GL/Animations/Shake_Generator.hpp)
+    // GL.Shake.new(frequency, amplitude, decay); restart(), stop(), shake2D() -> vec2
+    {
+        sol::table gl = lua["GL"].get_or_create<sol::table>();
+        auto shake = gl.new_usertype<SSS::ShakeGenerator>("Shake", sol::factories(
+            [](float freq, float amp, float decay) {
+                return std::make_shared<SSS::ShakeGenerator>(freq, amp, decay, glm::vec3(1.f, 1.f, 0.f));
+            }));
+        shake["restart"] = [](SSS::ShakeGenerator& s) { s.restart(); };
+        shake["stop"] = [](SSS::ShakeGenerator& s) { s.stop(); };
+        shake["playing"] = sol::property([](SSS::ShakeGenerator& s) { return s.isRunning(); });
+        shake["duration"] = sol::property(
+            [](SSS::ShakeGenerator& s) { return static_cast<float>(s.getDurationSeconds()); },
+            [](SSS::ShakeGenerator& s, float v) { s.setDuration(v); });
+        shake["frequency"] = sol::property(
+            [](SSS::ShakeGenerator& s) { return s.params.frequency; },
+            [](SSS::ShakeGenerator& s, float v) { s.params.frequency = v; });
+        shake["amplitude"] = sol::property(
+            [](SSS::ShakeGenerator& s) { return s.params.amplitude; },
+            [](SSS::ShakeGenerator& s, float v) { s.params.amplitude = v; });
+        shake["decay"] = sol::property(
+            [](SSS::ShakeGenerator& s) { return s.params.decay; },
+            [](SSS::ShakeGenerator& s, float v) { s.params.decay = v; });
+        shake["seed"] = sol::property(
+            [](SSS::ShakeGenerator& s) { return s.params.seed; },
+            [](SSS::ShakeGenerator& s, int v) { s.params.seed = v; });
+        shake["shake2D"] = [](SSS::ShakeGenerator& s) { return s.shake2D(); };
+    }
+
     // Whole 3D scene of planes, see SceneRenderer.hpp
     auto scene_renderer = lua.new_usertype<SceneRenderer>("SceneRenderer", sol::factories(
         []() { return SceneRenderer::create(); },
@@ -1397,6 +1436,13 @@ bool setup_lua()
     };
     scene_renderer["setRollTilt"] = [](SceneRenderer&, GL::Plane* plane, float angle) {
         SceneRenderer::setRollTilt(GL::Plane::get(plane), angle);
+    };
+    // setSphereCurve(plane, 0-1): 0 the texture flat on the ball, 1 wrapped (default)
+    scene_renderer["setSphereCurve"] = [](SceneRenderer&, GL::Plane* plane, float curve) {
+        SceneRenderer::setSphereCurve(GL::Plane::get(plane), curve);
+    };
+    scene_renderer["getSphereCurve"] = [](SceneRenderer&, GL::Plane* plane) {
+        return SceneRenderer::getSphereCurve(GL::Plane::get(plane));
     };
     scene_renderer["getRollOffset"] = [](SceneRenderer&, GL::Plane* plane) {
         return SceneRenderer::getRollOffset(GL::Plane::get(plane));
@@ -1603,6 +1649,10 @@ bool setup_lua()
     painter["stamp_scale"] = sol::property(&Painter::getStampScale, &Painter::setStampScale);
     painter["stamp_strength"] = sol::property(&Painter::getStampStrength, &Painter::setStampStrength);
     painter["setNightTint"] = &Painter::setNightTint;
+    // Opacity of the hidden part: 1 (default) night tinted, 0 transparent
+    painter["hidden_alpha"] = sol::property(&Painter::getHiddenAlpha, &Painter::setHiddenAlpha);
+    // Ink of the strokes over the revealed part: 1 (default) shown, 0 only the target
+    painter["ink_opacity"] = sol::property(&Painter::getInkOpacity, &Painter::setInkOpacity);
     // Plane's translation & scaling
     painter["setSurface"] = &Painter::setSurface;
     // Plane's rotation (degrees), none by default
