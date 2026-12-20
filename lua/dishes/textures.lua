@@ -233,6 +233,8 @@ function dsh_tex.wall ()
 end
 function dsh_tex.sink ()
     return cached("sink", function ()
+        local art = asset((C.assets.misc or {}).sink)
+        if (art ~= nil) then return art end
         return petanque_tex.sdf(256, {
             { shape = "box", x = 0, y = 0, hw = 0.98, hh = 0.98, radius = 0.18, color = C.colors.sink },
             { shape = "box", x = 0, y = 0.02, hw = 0.86, hh = 0.84, radius = 0.14, color = C.colors.sink_inner },
@@ -245,6 +247,8 @@ end
 -- Rinse station's tub: a drying rack's grid over the water
 function dsh_tex.rinse_tub ()
     return cached("rinse_tub", function ()
+        local art = asset((C.assets.misc or {}).rinse_tub)
+        if (art ~= nil) then return art end
         local s = {
             { shape = "box", x = 0, y = 0, hw = 0.98, hh = 0.98, radius = 0.18, color = C.colors.sink },
             { shape = "box", x = 0, y = 0.02, hw = 0.86, hh = 0.84, radius = 0.14, color = C.colors.sink_inner },
@@ -320,9 +324,24 @@ function dsh_tex.hose (hand)
     end)
 end
 
+-- Glint of a wet dish (the piles between the split screen panels): a soft
+-- white streak
+function dsh_tex.glint ()
+    return cached("glint", function ()
+        local art = asset((C.assets.misc or {}).glint)
+        if (art ~= nil) then return art end
+        return petanque_tex.sdf(64, {
+            { shape = "segment", x1 = -0.7, y1 = 0.25, x2 = 0.7, y2 = -0.25, r = 0.16, color = 0xffffff, alpha = 0.35 },
+            { shape = "segment", x1 = -0.6, y1 = 0.2, x2 = 0.6, y2 = -0.2, r = 0.07, color = 0xffffff, alpha = 0.9 },
+        })
+    end)
+end
+
 -- Water: a droplet, a splash ring
 function dsh_tex.drop ()
     return cached("drop", function ()
+        local art = asset((C.assets.misc or {}).drop)
+        if (art ~= nil) then return art end
         return petanque_tex.sdf(32, {
             { shape = "circle", x = 0, y = 0, r = 0.9, color = 0x7cc3e3, alpha = 0.85 },
             { shape = "circle", x = -0.3, y = -0.3, r = 0.3, color = 0xffffff },
@@ -331,6 +350,8 @@ function dsh_tex.drop ()
 end
 function dsh_tex.splash_ring ()
     return cached("splash_ring", function ()
+        local art = asset((C.assets.misc or {}).splash_ring)
+        if (art ~= nil) then return art end
         return petanque_tex.sdf(128, {
             { shape = "circle", x = 0, y = 0, r = 0.92, inner = 0.06, color = 0xd6f1fb, alpha = 0.9 },
         })
@@ -372,6 +393,8 @@ end
 -- red checks
 function dsh_tex.cloth ()
     return cached("cloth", function ()
+        local art = asset((C.assets.misc or {}).cloth)
+        if (art ~= nil) then return art end
         local s = { { shape = "box", x = 0, y = 0, hw = 0.98, hh = 0.98, radius = 0.04, color = 0xf7f3ee } }
         for i = -4, 4 do
             table.insert(s, { shape = "box", x = i * 0.22, y = 0, hw = 0.05, hh = 0.98, color = 0xd96a5f, alpha = 0.35 })
@@ -385,7 +408,7 @@ end
 -- (config.assets.brushes[name]), else drawn here:
 --   scrub: a round cluster (the sponge's edge, a little uneven)
 --   spray: a round splash with scattered drops around it
---   towel: streaks across the stroke (the cloth's folds)
+--   towel: bristles along the stroke (a dry brush: streaks, ragged ends)
 function dsh_tex.brush (name)
     return cached("brush:" .. name, function ()
         local tex = asset((C.assets.brushes or {})[name])
@@ -393,13 +416,21 @@ function dsh_tex.brush (name)
         local s = { { shape = "box", x = 0, y = 0, hw = 1, hh = 1, color = 0xffffff } }
         if (name == "towel")
         then
+            -- (the stamp's height lies along the stroke: the bristles are
+            -- vertical, each its own length, a few gaps)
             local rand = rng(31)
-            table.insert(s, { shape = "box", x = 0, y = 0, hw = 0.72, hh = 0.55, radius = 0.3, color = 0x000000 })
-            for i = 1, 9 do
-                local y = -0.8 + i * 0.16
-                table.insert(s, { shape = "segment", x1 = -0.9, y1 = y + rand(-0.04, 0.04), x2 = 0.9,
-                    y2 = y + rand(-0.04, 0.04), r = rand(0.03, 0.06), color = 0x000000 })
+            for i = 0, 15 do
+                local x = -0.9 + i * 0.12 + rand(-0.03, 0.03)
+                if (rand(0, 1) > 0.12)
+                then
+                    local half = rand(0.5, 0.9)
+                    local y0 = rand(-0.1, 0.1)
+                    table.insert(s, { shape = "segment", x1 = x, y1 = y0 - half, x2 = x + rand(-0.05, 0.05),
+                        y2 = y0 + half, r = rand(0.035, 0.065), color = 0x000000 })
+                end
             end
+            -- (a stroke reveals each pixel at its strongest stamp: opaque
+            -- bristles, else a spot could never get fully dry)
             return petanque_tex.sdf(128, s)
         end
         if (name == "spray")
@@ -424,4 +455,46 @@ function dsh_tex.brush (name)
         end
         return petanque_tex.sdf(128, s)
     end)
+end
+
+-- Writes every placeholder as a PNG into resources/assets/dishes/ (the
+-- names config.assets & the README expect): examples of the art asked, at
+-- its size. flip: upside down (if they come out so). Returns how many.
+-- (console: console_set_env("dishes") then dsh_export_assets())
+function dsh_export_assets (flip)
+    local root = script_path("dishes/config"):gsub("[/\\]lua[/\\]dishes[/\\]config%.lua$", "")
+    local dir = root .. "/resources/assets/dishes/"
+    local list = {}
+    local function add (name, tex) table.insert(list, { name = name, tex = tex }) end
+    for _, hand in ipairs({ "right", "left" }) do
+        local sfx = hand == "left" and "_left" or ""
+        add("hand_sponge" .. sfx, dsh_tex.hand_sponge(hand))
+        add("hose" .. sfx, dsh_tex.hose(hand))
+        add("hand_towel" .. sfx, dsh_tex.hand_towel(hand))
+    end
+    for _, kind in ipairs({ "plate", "bowl", "glass" }) do
+        add(kind .. "_dirty", dsh_tex.dish(kind, true, 10))
+        add(kind .. "_clean", dsh_tex.dish(kind, false))
+        add(kind .. "_wet", dsh_tex.wet(kind))
+    end
+    for i = 1, C.foam.variants do add("foam_" .. i, dsh_tex.foam_blob(i)) end
+    for _, b in ipairs({ "scrub", "spray", "towel" }) do add("brush_" .. b, dsh_tex.brush(b)) end
+    add("sink", dsh_tex.sink())
+    add("rinse_tub", dsh_tex.rinse_tub())
+    add("cloth", dsh_tex.cloth())
+    add("drop", dsh_tex.drop())
+    add("splash_ring", dsh_tex.splash_ring())
+    add("glint", dsh_tex.glint())
+    local n = 0
+    for _, e in ipairs(list) do
+        local path = dir .. e.name .. ".png"
+        if (texture_save_png(e.tex, path, flip))
+        then
+            n = n + 1
+            print("dishes: exported " .. path)
+        else
+            print("dishes: could not export " .. path)
+        end
+    end
+    return n
 end

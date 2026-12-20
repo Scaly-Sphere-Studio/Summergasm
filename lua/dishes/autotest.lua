@@ -32,10 +32,9 @@ local function check (cond, what)
     log("%s %s", cond and "PASS" or "FAIL", what)
 end
 
--- Cursor (window pixels) over a world point
+-- Cursor (window pixels) over a world point, in the player's view
 local function screen_of (x, y, z)
-    local ww, wh = window:getDimensions()
-    return world_to_screen(dsh_cam, vec3.new(x, y, z or 0), ww, wh)
+    return dsh_world_to_window(x, y, z)
 end
 local function cursor_at (x, y, held)
     local cx, cy = screen_of(x, y)
@@ -452,10 +451,156 @@ function tests.m4 ()
     log("done")
 end
 
+-- M5: game modes (run with dishes_mode = 1, 2 or 3). The characters & the
+-- panels match the mode (side by side, filling the window), each station
+-- owned by its role's character, its hand theirs. The player only works its
+-- own stations; the AI helpers work theirs by themselves; with helpers,
+-- dishes are worked on at once (several out) and wait in the queues.
+local watch = nil
+function tests.m5 ()
+    local m = dsh_mode
+    local roles = C.modes[m].roles
+    log("mode %d: %d characters", m, #dsh_actors)
+    check(#dsh_actors == #roles and dsh_split == (#roles > 1), "the characters match the mode")
+    wait(0.2)
+    local ww, wh = window:getDimensions()
+    local sum, x = 0, 0
+    local tiled = true
+    for _, a in ipairs(dsh_actors) do
+        if (a.panel.x0 ~= x or a.panel.h ~= wh) then tiled = false end
+        x = x + a.panel.w
+        if (a.sub ~= nil and (a.sub.width ~= a.panel.w or a.sub.height ~= wh)) then tiled = false end
+    end
+    check(tiled and x == ww, "the panels fill the window side by side")
+    local owned = true
+    for i, a in ipairs(dsh_actors) do
+        for _, r in ipairs(roles[i]) do
+            if (dsh_owner[r] ~= a) then owned = false end
+        end
+    end
+    check(owned, "each station owned by its role's character")
+    check(dsh_wash.hand_side == dsh_owner.wash.hand and dsh_rinse.hand_side == dsh_owner.rinse.hand
+        and dsh_dry.hand_side == dsh_owner.dry.hand, "each station in its owner's hand")
+    shot("m5_start")
+
+    -- Stats over the round, every frame
+    local stats = { flight = 0, queue = 0, ai_held = false, player_at = {}, shot_both = false,
+        working = 0, hidden_ok = true, pile_ok = true, piled = 0, shot_pile = false }
+    watch = function ()
+        stats.flight = math.max(stats.flight, dsh_round_in_flight())
+        stats.queue = math.max(stats.queue, #dsh_round.queues.rinse, #dsh_round.queues.dry)
+        stats.player_at[dsh_view.station] = true
+        for _, a in ipairs(dsh_actors) do
+            if (a.ai and a.brain ~= nil and a.brain.dish ~= nil and a.brain.wait <= 0) then stats.ai_held = true end
+        end
+        -- Characters at work at once (screenshot: the first time 2 are)
+        local working = 0
+        for _, a in ipairs(dsh_actors) do
+            local S = ({ wash = dsh_wash, rinse = dsh_rinse, dry = dsh_dry })[a.view.station]
+            if (dsh_actor_owns(a, a.view.station) and S.phase == "work") then working = working + 1 end
+        end
+        stats.working = math.max(stats.working, working)
+        if (not stats.shot_both and working >= 2)
+        then
+            stats.shot_both = true
+            screenshot()
+            log("screenshot m5_working")
+        end
+        -- Handed over: hidden, an icon in the pile between the panels
+        for _, st in ipairs({ "rinse", "dry" }) do
+            local prev = st == "rinse" and "wash" or "rinse"
+            local q = dsh_round.queues[st]
+            for _, d in ipairs(q) do
+                if (d.hidden ~= dsh_round_handover(prev)) then stats.hidden_ok = false end
+                if (d.hidden and d.base.alpha ~= 0) then stats.hidden_ok = false end
+            end
+            if (dsh_round_handover(prev))
+            then
+                stats.piled = math.max(stats.piled, #q)
+                -- (icons may lag a frame behind the queue)
+                if (math.abs(dsh_hud_queue_count(st) - #q) > 1) then stats.pile_ok = false end
+                -- (screenshot once the icons faded in)
+                if (#q > 0 and not stats.shot_pile)
+                then
+                    stats.pile_seen = stats.pile_seen or elapsed
+                    if (elapsed - stats.pile_seen > 0.4)
+                    then
+                        stats.shot_pile = true
+                        screenshot()
+                        log("screenshot m5_pile")
+                    end
+                end
+            end
+        end
+    end
+
+    -- 2 characters: the helper slowed down, for dishes to pile up before
+    -- the towel
+    if (m == 2)
+    then
+        local K = {}
+        for k, v in pairs(dsh_actors[2].skill or C.ai_default) do K[k] = v end
+        K.speed = K.speed * 0.25
+        dsh_actors[2].skill = K
+    end
+
+    -- The player plays its own stations only
+    local mine = {}
+    for _, r in ipairs(roles[1]) do mine[r] = true end
+    local t = elapsed + C.dish_count * 60
+    while (not dsh_round_over() and elapsed < t)
+    do
+        if (mine.wash and at("wash") and dsh_wash.phase == "work")
+        then
+            local dd = dsh_wash.dish
+            scrub(0.5 - dd.radius_uv, 0.5 + dd.radius_uv, 6, 0.06)
+        elseif (mine.rinse and at("rinse") and dsh_rinse.phase == "work")
+        then
+            rinse_all(6)
+        elseif (mine.dry and at("dry") and dsh_dry.phase == "work")
+        then
+            wipe_all(6)
+        else
+            coroutine.yield()
+        end
+    end
+    watch = nil
+    local R = dsh_round
+    log("round: %s, at most %d out, queues up to %d", dsh_format_time(R.time), stats.flight, stats.queue)
+    check(dsh_round_over() and R.dried == C.dish_count, "the round is over, every dish put away")
+    local only_mine = true
+    for st in pairs(stats.player_at) do if (not mine[st]) then only_mine = false end end
+    check(only_mine, "the player only went to its own stations")
+    if (#dsh_actors > 1)
+    then
+        check(stats.ai_held, "the helpers worked")
+        check(stats.flight >= 2, "with helpers: several dishes out at once")
+        check(stats.working >= 2, string.format("characters at work at once (up to %d)", stats.working))
+        check(stats.piled >= 1, string.format("handed over dishes piled between the panels (up to %d)", stats.piled))
+        check(stats.hidden_ok, "a handed over dish disappears from the panels while it waits")
+        check(stats.pile_ok, "the piles between the panels follow the queues")
+    else
+        check(stats.flight == 1, "1 player: one dish out at a time")
+    end
+    wait(0.5)
+    shot("m5_end")
+    log("done")
+end
+
+-- Export: the placeholders as PNGs into resources/assets/dishes/
+function tests.export ()
+    wait(0.2)
+    local n = dsh_export_assets(dishes_export_flip)
+    log("exported %d textures", n)
+    check(n > 0, "textures exported")
+    log("done")
+end
+
 co = coroutine.create(tests[test] or function () log("unknown test %s", tostring(test)) end)
 
 function dishes_autotest_step (dt_)
     elapsed = elapsed + dt_
+    if (watch ~= nil) then watch() end
     if (co == nil) then return end
     local ok, err = coroutine.resume(co)
     if (not ok)

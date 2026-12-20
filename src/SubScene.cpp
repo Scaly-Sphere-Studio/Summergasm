@@ -26,6 +26,7 @@ uniform sampler2D u_Scene;
 uniform sampler2DArray u_Mask;
 uniform bool u_HasMask;
 uniform bool u_Invert;
+uniform bool u_Opaque;
 void main()
 {
     vec4 c = texture(u_Scene, vec2(v_UV.x, 1.0 - v_UV.y));
@@ -36,7 +37,9 @@ void main()
     }
     if (u_Invert)
         m = 1.0 - m;
-    o_Color = vec4(c.rgb, c.a * m);
+    // Opaque: the scene covers the whole target (its see-through planes
+    // lowered the alpha blending over it, they'd darken the result)
+    o_Color = vec4(c.rgb, (u_Opaque ? 1.0 : c.a) * m);
 }
 )GLSL";
 
@@ -196,6 +199,7 @@ void SubScene::render()
     glUniform1i(glGetUniformLocation(_program, "u_Mask"), 1);
     glUniform1i(glGetUniformLocation(_program, "u_HasMask"), _mask ? 1 : 0);
     glUniform1i(glGetUniformLocation(_program, "u_Invert"), mask_invert ? 1 : 0);
+    glUniform1i(glGetUniformLocation(_program, "u_Opaque"), opaque ? 1 : 0);
     glBindVertexArray(_vao);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glActiveTexture(GL_TEXTURE0);

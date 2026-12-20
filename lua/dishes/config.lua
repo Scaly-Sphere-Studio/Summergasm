@@ -24,11 +24,17 @@ dishes_config = {
     -- Characters (1: the player, the others AI helpers in modes 2 & 3) &
     -- which hand they use: "right" or "left" (the player's can be set
     -- before loading the scene: dishes_player_hand = "left"; L in game)
+    -- AI helpers' skill (see ai.lua): speed (world units/s), reaction
+    -- before starting a dish (s), new target at least every retarget (s),
+    -- scrubbing wiggle (world units, rad/s)
     characters = {
-        { hand = "right" },
-        { hand = "left" },
-        { hand = "right" },
+        { name = "Toi", hand = "right" },
+        { name = "Aide 1", hand = "left",
+            ai = { speed = 650, reaction = 0.6, retarget = 0.45, wiggle = 30, wiggle_freq = 16 } },
+        { name = "Aide 2", hand = "right",
+            ai = { speed = 560, reaction = 0.8, retarget = 0.5, wiggle = 36, wiggle_freq = 13 } },
     },
+    ai_default = { speed = 600, reaction = 0.7, retarget = 0.5, wiggle = 30, wiggle_freq = 15 },
 
     -- Stations: their center along x, side by side in the same world
     stations = {
@@ -39,8 +45,11 @@ dishes_config = {
 
     camera = {
         fov = 40,
-        -- Units seen across the window's height at the dish plane
+        -- Units seen across the view's height at the dish plane, and at
+        -- least across its width (narrow split screen panels: seen from
+        -- farther)
         view_height = 820,
+        view_width = 760,
     },
 
     -- Art: files of resources/assets/ (see resources/assets/dishes/README.txt).
@@ -57,6 +66,8 @@ dishes_config = {
         hand_towel = nil,
         hand_towel_left = nil,
         dish = {},      -- dish[kind] = { dirty =, clean =, wet = }
+        -- sink, rinse_tub, cloth, drop, splash_ring, glint
+        misc = {},
     },
 
     -- Every dish is drawn on a square plane this big, its silhouette a disc
@@ -141,11 +152,11 @@ dishes_config = {
     rinse = {
         -- Wet layer's stamp (uv) & spacing (share of the radius), cells
         -- marked around each stamp (uv)
-        brush_radius = 0.24,
+        brush_radius = 0.32,
         brush_spacing = 0.2,
-        reach = 0.085,
+        reach = 0.11,
         -- Foam washed away within this radius of the water (uv)
-        foam_radius = 0.1,
+        foam_radius = 0.13,
         -- Gun: plane size, height above the dish; the nozzle's tip is
         -- placed this far from the water's impact (world units, on screen:
         -- the gun right of the cursor, left of it for a left hand)
@@ -222,6 +233,14 @@ dishes_config = {
         fly_time = 0.45,
         drop_time = 0.35,
         drop_height = 140,
+        -- Piles between the split screen panels (dishes handed over):
+        -- icons' size (their bottom: as the other piles', bottom)
+        queue_icon = 80,
+        -- On them: bubbles per foamy dish; a wet one's glint & drip
+        -- (seconds between two)
+        queue_bubbles = 4,
+        glint_every = 2.2,
+        drip_every = 1.6,
     },
 
     -- Camera sliding from one station to the next (1 player), seconds

@@ -75,7 +75,143 @@ local function place (plane, x, y, i, s, alpha)
     plane.alpha = alpha or 1
 end
 
+-- Piles between the split screen panels: the dishes handed over to the
+-- next character, waiting (see flow.lua). Each queue crossing two panels
+-- has one, on the line between them: foamy dishes before the rinse, wet
+-- ones before the towel. Icons per dish: drop in, slide to their place in
+-- the pile, fly off into the next panel when taken. Foamy ones carry little
+-- bubbles (breathing); wet ones shine (a glint sweeping over) & drip.
+dsh_hud.queues = { rinse = {}, dry = {} }
+local function queue_icon (station, d)
+    local tex = station == "rinse" and dsh_tex.dish(d.kind, false) or dsh_tex.wet(d.kind)
+    local icon = { dish = d, plane = GL.Plane.new(tex), age = 0, y = nil, gone = nil }
+    dsh_ui:addPlane(icon.plane)
+    icon.extras = {}
+    local function extra (tex, kind, ox, oy, size, phase)
+        local e = { plane = GL.Plane.new(tex), kind = kind, ox = ox, oy = oy, size = size, phase = phase }
+        dsh_ui:addPlane(e.plane)
+        table.insert(icon.extras, e)
+    end
+    if (station == "rinse")
+    then
+        -- Little bubbles scattered on it (share of the icon's size)
+        for k = 1, H.queue_bubbles do
+            local a = (d.id * 2.4 + k * 2.1) % (2 * math.pi)
+            local r = 0.12 + 0.18 * ((d.id * 7 + k * 3) % 5) / 4
+            extra(dsh_tex.foam_blob(1 + (d.id + k) % C.foam.variants), "bubble",
+                math.cos(a) * r, math.sin(a) * r * H.squash, 0.2 + 0.08 * ((k + d.id) % 3), k * 1.7)
+        end
+    else
+        -- A glint sweeping over, a drop dripping off its edge
+        extra(dsh_tex.glint(), "glint", 0, 0, 0.5, d.id * 1.3)
+        extra(dsh_tex.drop(), "drip", 0.3 - 0.15 * (d.id % 3), 0, 0.09, d.id * 0.7)
+    end
+    return icon
+end
+
+-- Icons in the pile before this station (not flying off)
+function dsh_hud_queue_count (station)
+    local n = 0
+    for _, icon in ipairs(dsh_hud.queues[station]) do if (icon.gone == nil) then n = n + 1 end end
+    return n
+end
+
+local function update_queues (dt, ww, wh)
+    local size = H.queue_icon
+    for _, station in ipairs({ "rinse", "dry" }) do
+        local icons = dsh_hud.queues[station]
+        local prev = station == "rinse" and "wash" or "rinse"
+        local owner = dsh_owner[station]
+        local shown = dsh_split and dsh_round_handover(prev)
+        local q = dsh_round.queues[station]
+        -- New dishes in the queue: an icon each; taken ones fly off
+        local in_q = {}
+        for _, d in ipairs(q) do in_q[d] = true end
+        for _, icon in ipairs(icons) do
+            if (icon.gone == nil and not in_q[icon.dish]) then icon.gone = 0 end
+            in_q[icon.dish] = nil
+        end
+        for _, d in ipairs(q) do
+            if (in_q[d] and shown) then table.insert(icons, queue_icon(station, d)) end
+        end
+        local x = owner ~= nil and (-ww / 2 + owner.panel.x0) or 0
+        -- (the same height as the other piles: their bottoms lined up)
+        local base_y = -wh / 2 + H.bottom - (H.icon_size - size) * H.squash / 2
+        -- Flown off: gone
+        for i = #icons, 1, -1 do
+            local icon = icons[i]
+            icon.age = icon.age + dt
+            if (icon.gone ~= nil)
+            then
+                icon.gone = icon.gone + dt
+                if (icon.gone >= H.fly_time)
+                then
+                    icon.plane.alpha = 0
+                    for _, e in ipairs(icon.extras) do e.plane.alpha = 0 end
+                    table.remove(icons, i)
+                end
+            end
+        end
+        -- Places: the oldest at the bottom
+        local slot = 0
+        for _, icon in ipairs(icons) do
+            local px, alpha, s = x + jitter(icon.dish.id), 1, size
+            local target
+            if (icon.gone == nil)
+            then
+                slot = slot + 1
+                target = base_y + (slot - 1) * H.step
+            else
+                target = icon.y or base_y
+            end
+            -- (dropping in from above, then sliding to its place)
+            if (icon.y == nil) then icon.y = target + H.drop_height end
+            icon.y = icon.y + (target - icon.y) * (1 - math.exp(-dt * 14))
+            local py = icon.y
+            if (icon.gone ~= nil)
+            then
+                local k = math.min(icon.gone / H.fly_time, 1)
+                px = px + 160 * k * k
+                py = py + 60 * math.sin(k * math.pi)
+                alpha = 1 - k
+            else
+                alpha = math.min(1, icon.age * 4)
+            end
+            local z = 0.2 + slot * 0.01
+            icon.plane.translation = vec3.new(px, py, z)
+            icon.plane.scaling = vec3.new(s, s * H.squash, 1)
+            icon.plane.alpha = alpha
+            for _, e in ipairs(icon.extras) do
+                local t = icon.age + e.phase
+                local ex, ey, es, ea = px + e.ox * s, py + e.oy * s, e.size * s, alpha
+                if (e.kind == "bubble")
+                then
+                    -- Breathing
+                    es = es * (1 + 0.08 * math.sin(t * 3))
+                elseif (e.kind == "glint")
+                then
+                    -- Sweeps across, every few seconds
+                    local k = (t / H.glint_every) % 1
+                    ex = px + (k * 1.6 - 0.8) * s * 0.4
+                    ea = alpha * math.max(0, math.sin(k * math.pi)) * 0.9
+                else
+                    -- A drop forming under the edge, falling, again
+                    local k = (t / H.drip_every) % 1
+                    local fall = k < 0.6 and 0 or (k - 0.6) / 0.4
+                    ey = py - s * H.squash * 0.45 - fall * fall * 40
+                    es = es * (k < 0.6 and k / 0.6 or 1)
+                    ea = alpha * (1 - fall)
+                end
+                e.plane.translation = vec3.new(ex, ey, z + 0.005)
+                e.plane.scaling = vec3.new(es, es, 1)
+                e.plane.alpha = ea
+            end
+        end
+    end
+end
+
 function dsh_hud_update (dt, ww, wh)
+    update_queues(dt, ww, wh)
     local size = H.icon_size
     local base_y = -wh / 2 + H.bottom
     local left_x = -ww / 2 + H.margin

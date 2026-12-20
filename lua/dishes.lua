@@ -2,8 +2,9 @@
 -- same world: wash (hand & sponge: scrubs the dirt off, leaves foam), rinse
 -- (spray gun: washes the foam off, wets the dish), dry (towel: wipes it dry,
 -- then it's put away). Game modes (dishes_mode, set before loading
--- the scene): 1 player alone, the camera sliding between the stations; 2 or
--- 3 characters in split screen, the others AI helpers (M5).
+-- the scene; 1, 2, 3 in game): 1 player alone, the camera sliding between
+-- the stations; 2 or 3 characters in split screen, the others AI helpers
+-- (see actors.lua & ai.lua).
 -- Modules: lua/dishes/*.lua, run in this scene's environment (dsh_require).
 -- Tuning: lua/dishes/config.lua. Art: resources/assets/dishes/ (placeholders
 -- drawn in Lua until it exists, see lua/dishes/textures.lua).
@@ -11,7 +12,8 @@
 -- World: planes facing the camera (looking down -z), the dishes on z = 0,
 -- x right, y up.
 --
--- Autotest: SUMMERGASM_LUA="dishes_autotest='m1'" SUMMERGASM_SCENE=dishes (m1, m2)
+-- Autotest: SUMMERGASM_LUA="dishes_autotest='m1'" SUMMERGASM_SCENE=dishes
+-- (m1 .. m5, hands; m5: SUMMERGASM_LUA="dishes_autotest='m5' dishes_mode=3")
 
 if (is_loading)
 then
@@ -31,33 +33,9 @@ then
 
     dsh_require("textures")
 
-    -- Camera: perspective, looking down -z at the stations
-    dsh_cam = GL.Camera.new()
-    dsh_cam.proj_type = GL.Projection.Perspective
-    dsh_cam.fov = C.camera.fov
-    dsh_cam.z_near = 10
-    dsh_cam.z_far = 20000
-    dsh_cam_dist = (C.camera.view_height / 2) / math.tan(math.rad(C.camera.fov / 2))
-    function dsh_look_at (x, y)
-        dsh_cam.position = vec3.new(x, y or 0, dsh_cam_dist)
-    end
-    dsh_look_at(C.stations.wash.x, 0)
-
-    dsh_scene = SceneRenderer.new(dsh_cam)
-    dsh_scene.depth_sort = true
-    dsh_scene.shadows = false
-    dsh_scene.depth_of_field = false
-    dsh_scene.lighting = false
-    dsh_scene.ambient = vec3.new(1, 1, 1)
-
-    function dsh_add (plane)
-        dsh_scene:addPlane(plane)
-        dsh_scene:setCastShadow(plane, false)
-        return plane
-    end
-    function dsh_remove (plane)
-        dsh_scene:removePlane(plane)
-    end
+    -- Characters, their cameras & views (2 or 3: split screen); every
+    -- plane of the world goes into all their views (dsh_add)
+    dsh_require("actors")
 
     -- Limbs: arms, sleeves, hoses, the water's stream... long strips of
     -- color from a point (a hand's sprite can't hold them whole, they'd end
@@ -91,8 +69,9 @@ then
         -- (a texture's height / width stretches the plane's height: 4 x 128)
         wall.scaling = vec3.new(x1 - x0, 2000 / 32, 1)
         local counter = dsh_add(GL.Plane.new(dsh_color_texture(C.colors.counter)))
+        -- (tall: narrow split screen panels see more above & below)
         counter.translation = vec3.new((x0 + x1) / 2, -40, -100)
-        counter.scaling = vec3.new(x1 - x0, 820, 1)
+        counter.scaling = vec3.new(x1 - x0, 2400, 1)
     end
 
     dsh_require("foam")
@@ -102,31 +81,7 @@ then
     dsh_require("rinse")
     dsh_require("dry")
 
-    -- Camera between the stations (1 player): slides to a station (its
-    -- place, or (x, y)), eased. The player works at dsh_view.station once
-    -- it got there.
-    local x0 = C.stations.wash.x
-    dsh_view = { x = x0, y = 0, from_x = x0, from_y = 0, to_x = x0, to_y = 0, t = 1, station = "wash" }
-    function dsh_view_go (station, x, y)
-        local V = dsh_view
-        V.from_x, V.from_y = V.x, V.y
-        V.to_x, V.to_y = x or C.stations[station].x, y or 0
-        V.t, V.station = 0, station
-    end
-    function dsh_view_settled ()
-        return dsh_view.t >= 1
-    end
-    function dsh_view_update (dt)
-        local V = dsh_view
-        -- (longer trips take a little longer)
-        local dist = math.sqrt((V.to_x - V.from_x) ^ 2 + (V.to_y - V.from_y) ^ 2)
-        local time = C.view.slide_time * math.max(1, math.sqrt(dist / 1600))
-        V.t = math.min(V.t + dt / time, 1)
-        local k = V.t * V.t * (3 - 2 * V.t)
-        V.x = V.from_x + (V.to_x - V.from_x) * k
-        V.y = V.from_y + (V.to_y - V.from_y) * k
-        dsh_look_at(V.x, V.y)
-    end
+    dsh_require("ai")
 
     -- UI: own pixel camera (origin at the window's center, y up)
     dsh_ui_cam = GL.Camera.new()
@@ -151,9 +106,11 @@ then
         dry = "Maintenir le clic et frotter : essuyer    -    L : gaucher / droitier",
     }
     dsh_ui = GL.PlaneRenderer.new(dsh_ui_cam, true)
-    dsh_ui.planes = { dsh_status.plane, dsh_hint.plane }
-
-    window:addRenderer(dsh_scene)
+    -- (the panels first: the UI draws its planes in order)
+    local planes = dsh_actors_attach()
+    table.insert(planes, dsh_status.plane)
+    table.insert(planes, dsh_hint.plane)
+    dsh_ui.planes = planes
     window:addRenderer(dsh_ui)
 
     -- The round: dishes from station to station, timer (see flow.lua), the
@@ -161,42 +118,13 @@ then
     dsh_require("flow")
     dsh_require("hud")
 
-    -- Characters' hands (1: the player). 1 player: the player's hand at
-    -- every station. L switches it.
-    dsh_hands = {}
-    for i, ch in ipairs(C.characters) do dsh_hands[i] = ch.hand or "right" end
-    if (dishes_player_hand == "left" or dishes_player_hand == "right") then dsh_hands[1] = dishes_player_hand end
-    function dsh_apply_hands ()
-        dsh_wash_set_hand(dsh_hands[1])
-        dsh_rinse_set_hand(dsh_hands[1])
-        dsh_dry_set_hand(dsh_hands[1])
-    end
-    function dsh_set_player_hand (hand)
-        dsh_hands[1] = hand
-        dsh_apply_hands()
-    end
-    dsh_apply_hands()
+    -- Who owns which station (the mode's roles), their hands
+    dsh_actors_assign()
 
-    -- Cursors: a point of a view (pixels, y down) seen by a camera, each
-    -- station projecting it on its own planes (dsh_cursor_world).
-    -- { cx, cy, held, cam, w, h }
-    function dsh_cursor_world (c, z)
-        return cursor_on_plane(c.cam, c.cx, c.cy, c.w, c.h, vec3.new(0, 0, z), vec3.new(0, 0, 1))
-    end
-    -- The player's: the mouse, or dsh_input_override = { cx, cy, held }
-    -- (window pixels: the autotest)
-    function dsh_player_cursor (ww, wh)
-        local o = dsh_input_override
-        local cx, cy, held
-        if (o ~= nil)
-        then
-            cx, cy, held = o.cx, o.cy, o.held
-        else
-            cx, cy = window:getCursorPos()
-            held = window:clickIsHeld(GL.LEFT_CLICK)
-        end
-        if (cx == nil) then return nil end
-        return { cx = cx, cy = cy, held = held, cam = dsh_cam, w = ww, h = wh }
+    -- Starts again in mode n (1, 2, 3)
+    function dsh_restart (n)
+        _G.dishes_mode = n
+        reload_scene()
     end
 
     if (dishes_autotest ~= nil) then dsh_require("autotest") end
@@ -204,7 +132,7 @@ then
 
 elseif (is_unloading)
 then
-    if (dsh_scene ~= nil) then window:removeRenderer(dsh_scene) end
+    if (dsh_actors ~= nil) then dsh_actors_detach() end
     if (dsh_ui ~= nil) then window:removeRenderer(dsh_ui) end
 
 elseif (is_running and dsh_wash ~= nil)
@@ -214,21 +142,45 @@ then
 
     if (window:keyIsPressed(GL.KEY_L))
     then
-        dsh_set_player_hand(dsh_hands[1] == "left" and "right" or "left")
+        dsh_set_player_hand(dsh_player.hand == "left" and "right" or "left")
     end
-    dsh_view_update(dt)
-    -- The player works where the camera is, once there
-    local cursor = dsh_view_settled() and dsh_player_cursor(ww, wh) or nil
-    local at = dsh_view.station
-    dsh_wash_update(dt, at == "wash" and cursor or nil)
-    dsh_rinse_update(dt, at == "rinse" and cursor or nil)
-    dsh_dry_update(dt, at == "dry" and cursor or nil)
+    for n, key in ipairs({ GL.KEY_1, GL.KEY_2, GL.KEY_3 }) do
+        if (window:keyIsPressed(key) and C.modes[n] ~= nil) then dsh_restart(n) end
+    end
+
+    -- Characters go where their work is; each station gets its owner's
+    -- cursor once there (the player's mouse, a helper's AI)
+    dsh_actors_update(dt, ww, wh)
+    local function cursor_for (station)
+        local a = dsh_owner[station]
+        if (a == nil or a.view.station ~= station or not dsh_actor_settled(a)) then return nil end
+        if (a.ai) then return dsh_ai_cursor(a, dt) end
+        return dsh_player_cursor()
+    end
+    dsh_wash_update(dt, cursor_for("wash"))
+    dsh_rinse_update(dt, cursor_for("rinse"))
+    dsh_dry_update(dt, cursor_for("dry"))
     dsh_splash_update(dt)
     dsh_round_update(dt)
     dsh_hud_update(dt, ww, wh)
 
-    -- Status: the step in view (0 -> 100 %: see dsh_percent), the time; the
-    -- results at the end
+    -- Status: the step at a station (0 -> 100 %: see dsh_percent); the
+    -- player's at the top (1 player), each character's over its panel
+    -- (split screen) with the time at the top; the results at the end
+    local function step (station)
+        if (station == "dry" and dsh_dry.dish ~= nil)
+        then
+            return string.format("Sec : %d %%", dsh_percent(dsh_dry_coverage(), C.dry.done_at))
+        elseif (station == "rinse" and dsh_rinse.dish ~= nil)
+        then
+            return string.format("Rincé : %d %%", dsh_percent(dsh_rinse_progress(), 1))
+        elseif (station == "wash" and dsh_wash.dish ~= nil)
+        then
+            return string.format("Propre : %d %%", dsh_percent(dsh_wash_coverage(), C.wash.done_at))
+        end
+        return "En attente..."
+    end
+    local at = dsh_view.station
     local R = dsh_round
     local status
     if (dsh_round_over())
@@ -241,18 +193,15 @@ then
         then
             status = status .. string.format("    -    Record : %s", dsh_format_time(R.best))
         end
+    elseif (dsh_split)
+    then
+        status = dsh_format_time(R.time)
     else
-        local step
-        if (at == "dry" and dsh_dry.dish ~= nil)
-        then
-            step = string.format("Sec : %d %%", dsh_percent(dsh_dry_coverage(), C.dry.done_at))
-        elseif (at == "rinse" and dsh_rinse.dish ~= nil)
-        then
-            step = string.format("Rincé : %d %%", dsh_percent(dsh_rinse_progress(), 1))
-        else
-            step = string.format("Propre : %d %%", dsh_percent(dsh_wash_coverage(), C.wash.done_at))
-        end
-        status = string.format("%s    -    %s", step, dsh_format_time(R.time))
+        status = string.format("%s    -    %s", step(at), dsh_format_time(R.time))
+    end
+    for _, a in ipairs(dsh_actors) do
+        local who = a.ai and (a.name .. " (IA)") or a.name
+        dsh_actors_label(a, string.format("%s  -  %s", who, step(a.view.station)))
     end
     if (status ~= dsh_status.value)
     then
@@ -262,7 +211,7 @@ then
     local hint = dsh_hints[at] or ""
     if (dsh_round_over())
     then
-        hint = "R : rejouer    -    Échap : menu"
+        hint = "R : rejouer    -    1 / 2 / 3 : mode    -    Échap : menu"
         if (window:keyIsPressed(GL.KEY_R)) then reload_scene() end
     end
     if (hint ~= dsh_hint.value)
@@ -272,6 +221,8 @@ then
     end
     dsh_status.plane.translation = vec3.new(0, wh / 2 - dsh_status.h / 2 - 16, 0)
     dsh_hint.plane.translation = vec3.new(0, -wh / 2 + dsh_hint.h / 2 + 24, 0)
+
+    dsh_actors_render()
 
     if (dishes_autotest_step ~= nil) then dishes_autotest_step(dt) end
 end

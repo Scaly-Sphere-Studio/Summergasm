@@ -127,17 +127,27 @@ end
 function dsh_dish_place (d, x, y, z)
     d.x, d.y, d.z = x, y, z or 0
     local size = C.dish_size
+    local alpha = d.hidden and 0 or 1
     d.base.translation = vec3.new(x, y, d.z)
     d.base.scaling = vec3.new(size, size, 1)
+    d.base.alpha = alpha
     for k, name in ipairs(layer_order) do
         local l = d.layers[name]
         if (l ~= nil)
         then
             l.plane.translation = vec3.new(x, y, d.z + k * 0.5)
             l.plane.scaling = vec3.new(size, size, 1)
+            l.plane.alpha = alpha
         end
     end
     dsh_foam_place(d)
+end
+
+-- Hides / shows the dish (waiting in a pile between two split screen
+-- panels, see flow.lua & hud.lua)
+function dsh_dish_set_hidden (d, hidden)
+    d.hidden = hidden
+    dsh_dish_place(d, d.x, d.y, d.z)
 end
 
 -- Height of the foam particles above the dish (over its layers)

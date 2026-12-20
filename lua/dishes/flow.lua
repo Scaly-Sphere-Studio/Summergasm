@@ -2,9 +2,9 @@
 -- rinse -> dry -> put away. A station takes its next dish when it's free:
 -- the wash from the dirty pile, the rinse & the dry from their queue (dishes
 -- the station before finished, waiting beside them).
--- 1 player: one dish out at a time (config.modes[1].in_flight), the camera
--- following it from station to station. 2 & 3 (M5): every station works at
--- once, dishes waiting in the queues.
+-- 1 player: one dish out at a time (config.modes[1].in_flight), the player
+-- following it from station to station. 2 & 3: every station works at once,
+-- dishes waiting in the queues. Who works where: actors.lua.
 -- The round is timed; the best time is kept (game.vars) per mode & count.
 -- Run in the scene's environment (dsh_require), after the stations.
 
@@ -50,18 +50,20 @@ function dsh_percent (coverage, done_at)
     return math.min(100, math.floor(coverage / done_at * 100))
 end
 
+-- A station with a dish of its own (one in the queue waits)
+function dsh_station_busy (station)
+    return ({ wash = dsh_wash, rinse = dsh_rinse, dry = dsh_dry })[station].dish ~= nil
+end
+
 -- Where a dish waits in a station's queue (beside it, the i-th)
 local function park (station, d, i)
     local x = C.stations[station].x - C.dish_size * 1.25 - (i - 1) * 40
     dsh_dish_place(d, x, -C.dish_size * 0.25 + (i - 1) * 22, -40 + i)
 end
 local function repark (station)
-    for i, d in ipairs(dsh_round.queues[station]) do park(station, d, i) end
-end
-
--- 1 player: the camera goes to the station with the dish
-local function follow (station)
-    if (dsh_mode == 1) then dsh_view_go(station) end
+    for i, d in ipairs(dsh_round.queues[station]) do
+        if (not d.hidden) then park(station, d, i) end
+    end
 end
 
 local function finish ()
@@ -79,21 +81,33 @@ dsh_wash.take = function ()
     local R = dsh_round
     if (R.dealt >= C.dish_count) then return nil end
     if (dsh_round_in_flight() >= (mode.in_flight or math.huge)) then return nil end
-    -- (1 player: once the camera is back at the sink)
-    if (dsh_mode == 1 and dsh_view.station ~= "wash") then return nil end
+    -- Its owner at the sink, nothing to do at its other stations
+    local o = dsh_owner.wash
+    if (o == nil or o.view.station ~= "wash" or dsh_actor_busy_elsewhere(o, "wash")) then return nil end
     R.dealt = R.dealt + 1
     if (R.on_dealt ~= nil) then R.on_dealt(R.dealt) end
     return dsh_dish_new(R.kinds[R.dealt])
 end
+-- Split screen: a dish handed over to another character waits hidden, in
+-- the pile between their panels (see hud.lua); taken, it comes into the
+-- next station from its panel's left
+function dsh_round_handover (station)
+    local nxt = next_of[station]
+    return dsh_split and nxt ~= nil and dsh_owner[station] ~= dsh_owner[nxt]
+end
+local prev_of = { rinse = "wash", dry = "rinse" }
+
 local function taker (station)
     return function ()
         local q = dsh_round.queues[station]
         local d = table.remove(q, 1)
-        if (d ~= nil)
+        if (d == nil) then return nil end
+        if (d.hidden)
         then
-            repark(station)
-            follow(station)
+            dsh_dish_set_hidden(d, false)
+            dsh_dish_place(d, C.stations[station].x - C.dish_size * 1.6, 0, 0)
         end
+        repark(station)
         return d
     end
 end
@@ -107,8 +121,14 @@ local function passer (station, count)
         local nxt = next_of[station]
         local q = R.queues[nxt]
         table.insert(q, d)
-        -- (waits beside the next station unless taken at once)
-        if (#q > 1 or dsh_mode ~= 1) then park(nxt, d, #q) end
+        if (dsh_round_handover(station))
+        then
+            dsh_dish_set_hidden(d, true)
+        elseif (#q > 1 or dsh_station_busy(nxt))
+        then
+            -- (waits beside the next station unless taken at once)
+            park(nxt, d, #q)
+        end
     end
 end
 dsh_wash.on_done = passer("wash", "washed")
@@ -118,7 +138,6 @@ dsh_dry.on_done = function (d)
     R.dried = R.dried + 1
     if (R.on_put_away ~= nil) then R.on_put_away(d, R.dried) end
     if (dsh_round_over()) then finish() end
-    follow("wash")
 end
 
 function dsh_round_update (dt)

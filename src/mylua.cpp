@@ -14,8 +14,17 @@
 #include "Petanque/PetanqueLua.hpp"
 #include "renpy/RenpyParser.h"
 
+// PNG writing (texture_save_png), private to this file
+#define STB_IMAGE_WRITE_STATIC
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#pragma warning(push)
+#pragma warning(disable: 4996)  // (its sprintf)
+#include <stb_image_write.h>
+#pragma warning(pop)
+
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <cmath>
 
 using namespace SSS;
@@ -619,6 +628,7 @@ static std::map<std::string, LuaCommandHelp> const lua_commands_help{
     { "get_camera_rotation", { "camera",                "Camera angles: pitch, yaw (degrees)" } },
     // Dev
     { "screenshot",         { "",                       "Save the next frame in screenshots/ (like F10)" } },
+    { "texture_save_png",   { "texture, path, [flip]",  "Write the texture as a PNG (generated ones too), folders created. flip: upside down" } },
     { "quit",               { "",                       "Close the game" } },
 };
 
@@ -1305,6 +1315,32 @@ bool setup_lua()
     };
     // texture_set_repeat(texture, bool): GL_REPEAT wrapping (not bound by SSS::GL)
     lua["texture_set_repeat"] = [](GL::Texture* t, bool repeat) { if (t) t->setRepeat(repeat); };
+    // texture_save_png(texture, path, [flip]): writes the texture's first
+    // frame (read back from the GPU: generated ones too) as a PNG, folders
+    // created. flip: upside down (textures drawn into by the GPU). true on
+    // success.
+    lua["texture_save_png"] = [](GL::Texture* t, std::string const& path, sol::optional<bool> flip) {
+        if (!t || !g->window)
+            return false;
+        GL::Context const context = g->window->setContext();
+        int w = 0, h = 0;
+        t->getCurrentDimensions(w, h);
+        if (w <= 0 || h <= 0)
+            return false;
+        glBindTexture(GL_TEXTURE_2D_ARRAY, t->getBasicTextureID());
+        GLint layers = 1;
+        glGetTexLevelParameteriv(GL_TEXTURE_2D_ARRAY, 0, GL_TEXTURE_DEPTH, &layers);
+        std::vector<unsigned char> px(static_cast<size_t>(w) * h * 4 * std::max(layers, 1));
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glGetTexImage(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+        std::error_code ec;
+        std::filesystem::path const file(path);
+        if (file.has_parent_path())
+            std::filesystem::create_directories(file.parent_path(), ec);
+        stbi_flip_vertically_on_write(flip.value_or(false) ? 1 : 0);
+        return stbi_write_png(path.c_str(), w, h, 4, px.data(), w * 4) != 0;
+    };
     // Dev helpers
     lua["screenshot"] = []() { if (g->window) g->window->saveScreenshot(); };
     lua["quit"] = []() { if (g->window) glfwSetWindowShouldClose(g->window->getGLFWwindow(), GLFW_TRUE); };
@@ -1746,6 +1782,7 @@ bool setup_lua()
     };
     subscene["mask"] = sol::readonly_property(&SubScene::getMask);
     subscene["mask_invert"] = &SubScene::mask_invert;
+    subscene["opaque"] = &SubScene::opaque;
     // Color the target is cleared to (straight alpha, vec4 x y z w): transparent by default
     subscene["setClearColor"] = [](SubScene& s, float r, float gr, float b, sol::optional<float> a) {
         s.clear_color = glm::vec4(r, gr, b, a.value_or(1.f));

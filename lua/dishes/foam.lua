@@ -24,7 +24,7 @@ local function place (d, p, k)
     p.plane.translation = vec3.new(x, y, dsh_dish_top(d) + p.order * 0.01)
     p.plane.scaling = vec3.new(s, s, 1)
     p.plane.rotation = vec3.new(0, 0, p.angle)
-    p.plane.alpha = p.alpha
+    p.plane.alpha = d.hidden and 0 or p.alpha
 end
 
 -- New particle at uv (u, v) of the dish, if it has room for one

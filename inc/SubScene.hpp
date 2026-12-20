@@ -43,6 +43,9 @@ public:
     inline SSS::GL::Texture::Shared getMask() const noexcept { return _mask; };
     // Shows what the mask hides instead
     bool mask_invert{ false };
+    // The scene covers the whole target: the result is opaque (else
+    // see-through planes lower its alpha, darkening it where it's shown)
+    bool opaque{ false };
 
     // Cleared to before drawing (straight alpha): transparent by default
     glm::vec4 clear_color{ 0.f };
