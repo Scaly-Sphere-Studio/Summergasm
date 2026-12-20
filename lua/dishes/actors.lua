@@ -151,7 +151,7 @@ function dsh_actors_assign ()
         for _, r in ipairs(a.roles) do dsh_owner[r] = a end
     end
     local set = { wash = dsh_wash_set_hand, rinse = dsh_rinse_set_hand, dry = dsh_dry_set_hand }
-    for st, a in pairs(dsh_owner) do set[st](a.hand, a.shirt) end
+    for st, a in pairs(dsh_owner) do set[st](a.hand, a.index) end
 end
 
 -- Two characters swap their stations (the role bar): their panels swap

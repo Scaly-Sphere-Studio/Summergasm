@@ -629,6 +629,7 @@ static std::map<std::string, LuaCommandHelp> const lua_commands_help{
     // Dev
     { "screenshot",         { "",                       "Save the next frame in screenshots/ (like F10)" } },
     { "texture_save_png",   { "texture, path, [flip]",  "Write the texture as a PNG (generated ones too), folders created. flip: upside down" } },
+    { "texture_size",       { "texture",                "Width & height in pixels (0, 0 while it loads)" } },
     { "texture_alpha_grid", { "texture, n, [threshold]", "Its shape as n x n cells (rows from the top): { [j * n + i + 1] = mean alpha > threshold }, nil while loading" } },
     { "quit",               { "",                       "Close the game" } },
 };
@@ -1341,6 +1342,12 @@ bool setup_lua()
             std::filesystem::create_directories(file.parent_path(), ec);
         stbi_flip_vertically_on_write(flip.value_or(false) ? 1 : 0);
         return stbi_write_png(path.c_str(), w, h, 4, px.data(), w * 4) != 0;
+    };
+    // texture_size(texture): its width & height in pixels (0, 0 while loading)
+    lua["texture_size"] = [](GL::Texture* t) {
+        int w = 0, h = 0;
+        if (t) t->getCurrentDimensions(w, h);
+        return std::make_tuple(w, h);
     };
     // texture_alpha_grid(texture, n, [threshold = 0.05]): its shape as n x n
     // cells (rows from the top), { [j * n + i + 1] = cell's mean alpha >

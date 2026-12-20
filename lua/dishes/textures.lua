@@ -376,6 +376,29 @@ function dsh_tex.chibi (i, state)
     end)
 end
 
+-- Arm of character i (its sleeve's color: its shirt): a long strip, the
+-- wrist at the top middle, the forearm, then the sleeve down to the bottom.
+-- Drawn from the hand's wrist off the screen, stretched to the station's
+-- width (config: the sleeve's width) & config.arm_length. Art:
+-- assets.arms[i] (any size, e.g. 128 x 2048: stretched to fit).
+function dsh_tex.arm (i)
+    return cached("arm:" .. i, function ()
+        local tex = asset((C.assets.arms or {})[i])
+        if (tex ~= nil) then return tex end
+        local ch = C.characters[i] or {}
+        local shirt = ch.shirt or C.colors.sleeve
+        local skin = C.colors.skin
+        -- (square, stretched along the arm: the forearm's share of the
+        -- length is C.arm_skin)
+        local k = C.arm_skin * 2 - 1
+        return petanque_tex.sdf(256, {
+            { shape = "box", x = 0, y = (k - 1) / 2, hw = 0.72, hh = (k + 1) / 2 + 0.02, radius = 0.02, color = skin },
+            { shape = "box", x = 0, y = (k + 1) / 2 + 0.01, hw = 1, hh = (1 - k) / 2, color = shirt },
+            { shape = "box", x = 0, y = k + 0.015, hw = 1, hh = 0.012, color = 0x000000, alpha = 0.18 },
+        })
+    end)
+end
+
 -- The player's marker over its chibi: a triangle pointing down
 function dsh_tex.marker ()
     return cached("marker", function ()
@@ -546,6 +569,7 @@ function dsh_export_assets (flip)
     add("splash_ring", dsh_tex.splash_ring())
     add("glint", dsh_tex.glint())
     add("marker", dsh_tex.marker())
+    for i = 1, #C.characters do add("arm_" .. i, dsh_tex.arm(i)) end
     for i = 1, #C.characters do
         add("chibi_" .. i, dsh_tex.chibi(i, "awake"))
         add("chibi_" .. i .. "_sleep", dsh_tex.chibi(i, "sleep"))

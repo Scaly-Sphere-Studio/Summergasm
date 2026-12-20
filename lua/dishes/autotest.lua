@@ -188,7 +188,7 @@ function tests.m1 ()
     -- The rest
     scrub(0.5, 0.5 + d.radius_uv, 2.5, 0.07)
     check(d.state == "scrubbed", "the dish is scrubbed")
-    check(d.layers.dirt.cleared and not d.layers.dirt.painter.revealed, "the dirt the sponge missed is cleared before the rinse")
+    check(not d.layers.dirt.cleared, "the dirt left stays while the dish is in view")
     check(dsh_wash.phase == "done" or dsh_wash.phase == "leave", "the scrubbed dish leaves")
     log("dish 1 clean coverage %.2f, %d foam particles", dsh_dish_coverage(d, "clean"), #d.foam)
     check(#d.foam <= C.foam.max, "foam particles capped per dish")
@@ -205,6 +205,8 @@ function tests.m1 ()
         "the foam slides out with its dish")
     check(wait_until(function () return dsh_round.washed == 1 end, 3), "dish 1 counted as washed")
     check(dsh_rinse.dish == d, "dish 1 goes on to the rinse")
+    check(d.layers.dirt.cleared and not d.layers.dirt.painter.revealed,
+        "the dirt the sponge missed was cleared out of view, before the rinse")
     wait(0.2)
     check(dsh_wash.dish == nil, "1 player: no new dish in the sink while one is at the rinse")
 
@@ -409,8 +411,8 @@ function tests.m4 ()
 
     check(wait_until(function () return dsh_wash.phase == "work" end, 3), "dish 1 in the sink")
     wait(C.hud.fly_time + 0.1)
-    check(dsh_hud_dirty_count() == n - 1 and dsh_hud_clean_count() == 0,
-        string.format("piles: %d dirty left, none put away", n - 1))
+    check(dsh_hud_dirty_count() == n and dsh_hud_clean_count() == 0,
+        string.format("piles: the %d dirty, the one in the sink still counted; none put away", n))
     check(dsh_round.time > 0, "the timer runs")
     check(status():find("Propre : 0 %%") ~= nil, "the sink's step reads 0 %")
     shot("m4_start")
@@ -425,12 +427,14 @@ function tests.m4 ()
     scrub(0.5, 0.5 + d.radius_uv, 2.5, 0.07)
     check(d.state == "scrubbed" and dsh_wash_coverage() < 1, "scrubbed below 100 % of the cells")
     check(status():find("Propre : 100 %%") ~= nil, "a scrubbed dish reads 100 %")
+    wait(0.5)
+    check(dsh_hud_dirty_count() == n, "1 player: scrubbed, it stays on the dirty pile")
 
     -- Rinse: 1 player, nothing else out
     check(wait_until(function () return at("rinse") and dsh_rinse.phase == "work" end, 4), "at the rinse")
     check(dsh_wash.dish == nil and #dsh_round.queues.rinse == 0 and #dsh_round.queues.dry == 0,
         "1 player: one dish out, the queues empty")
-    check(dsh_hud_dirty_count() == n - 1, "no other dish left the pile")
+    check(dsh_hud_dirty_count() == n, "1 player: still on the dirty pile at the rinse")
     check(status():find("Rincé : 0 %%") ~= nil, "the rinse reads 0 % at first")
     rinse_all(6)
     check(status():find("Rincé : 100 %%") ~= nil, "every bubble gone: 100 %")
@@ -440,6 +444,8 @@ function tests.m4 ()
     wipe_all(6)
     check(status():find("Sec : 100 %%") ~= nil, "a dry dish reads 100 %")
     check(wait_until(function () return dsh_round.dried == 1 end, 3), "dish 1 put away")
+    check(wait_until(function () return dsh_hud_dirty_count() == n - 1 end, 2),
+        "1 player: put away (its last step), it leaves the dirty pile")
     wait(C.hud.drop_time + 0.1)
     check(dsh_hud_clean_count() == 1, "it drops on the right pile")
     shot("m4_one_put_away")
@@ -580,6 +586,7 @@ function tests.m5 ()
     local only_mine = true
     for st in pairs(stats.player_at) do if (not mine[st]) then only_mine = false end end
     check(only_mine, "the player only went to its own stations")
+    check(dsh_hud_dirty_count() == 0, "every dish left the dirty pile")
     if (#dsh_actors > 1)
     then
         check(stats.ai_held, "the helpers worked")
@@ -666,9 +673,9 @@ function tests.m6 ()
     for _, r in ipairs(dsh_player.roles) do if (dsh_owner[r] ~= dsh_player) then ok = false end end
     for _, r in ipairs(helper.roles) do if (dsh_owner[r] ~= helper) then ok = false end end
     check(ok, "the stations' owners follow")
-    check(dsh_wash.hand_side == dsh_owner.wash.hand and dsh_wash.shirt == dsh_owner.wash.shirt
-        and dsh_dry.hand_side == dsh_owner.dry.hand and dsh_dry.shirt == dsh_owner.dry.shirt,
-        "the hands & sleeves follow their owners")
+    check(dsh_wash.hand_side == dsh_owner.wash.hand and dsh_wash.who == dsh_owner.wash.index
+        and dsh_dry.hand_side == dsh_owner.dry.hand and dsh_dry.who == dsh_owner.dry.index,
+        "the hands & arms follow their owners")
     wait(C.chibi.swap_time * 0.4)
     shot("m6_swapping")
     check(wait_until(function () return dsh_actor_settled(dsh_player) and dsh_view.station == dsh_player.roles[1] end, 4),

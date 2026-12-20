@@ -30,20 +30,20 @@ do
     cloth.translation = vec3.new(S.x, -10, -30)
     cloth.scaling = vec3.new(C.dish_size * 1.3, C.dish_size * 1.3, 1)
 
-    S.sleeve = dsh_limb_new(C.colors.sleeve, D.hand_size * D.sleeve_width)
-    S.arm = dsh_limb_new(C.colors.skin, D.hand_size * D.arm_width)
+    -- Arm & sleeve: the owner's texture (dsh_tex.arm), from the wrist
+    S.arm = dsh_limb_textured(dsh_tex.arm(1), D.hand_size * D.sleeve_width, C.arm_length)
     S.hand = dsh_add(GL.Plane.new(dsh_tex.hand_towel()))
     S.hand.scaling = vec3.new(D.hand_size, D.hand_size, 1)
 end
 
 -- The character working here holds the towel in this hand ("right", "left")
--- (shirt: their sleeve's color, 0xRRGGBB)
-function dsh_dry_set_hand (hand, shirt)
+-- (who: the character's index, its arm's texture)
+function dsh_dry_set_hand (hand, who)
     local S = dsh_dry
-    if (shirt ~= nil and S.shirt ~= shirt)
+    if (who ~= nil and S.who ~= who)
     then
-        S.shirt = shirt
-        S.sleeve.plane.texture = dsh_color_texture(shirt)
+        S.who = who
+        S.arm.plane.texture = dsh_tex.arm(who)
     end
     if (S.hand_side == hand) then return end
     S.hand_side = hand
@@ -170,7 +170,6 @@ function dsh_dry_update (dt, cursor)
     local wx, wy = dsh_sprite_point(S.hand_x, S.hand_y, size, S.wobble, px, py)
     local angle = dsh_hand_angle(D.arm_angle, S.hand_side) + S.wobble * 0.5
     dsh_limb_place(S.arm, wx, wy, D.hand_z - 1, angle, 0)
-    dsh_limb_place(S.sleeve, wx, wy, D.hand_z - 0.5, angle, D.sleeve_from)
 
     if (d ~= nil) then dsh_dish_update(d, dt) end
 end

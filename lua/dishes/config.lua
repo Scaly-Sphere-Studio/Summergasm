@@ -70,6 +70,7 @@ dishes_config = {
         -- sink, rinse_tub, cloth, drop, splash_ring, glint, marker
         misc = {},
         chibi = {},     -- chibi[i] = { awake =, sleep = }
+        arms = {},      -- arms[i]: character i's arm & sleeve (the wrist at the top)
     },
 
     -- Kinds of dishes: one texture each (art, in resources/assets/: any
@@ -135,8 +136,9 @@ dishes_config = {
         slide_in = 0.45,
         slide_out = 0.4,
         done_pause = 0.35,
-        -- How far the dishes slide from / to (world units, along x)
-        slide_dist = 900,
+        -- How far the dishes slide from / to (world units, along x: out
+        -- of view, the dirt left is cleared there)
+        slide_dist = 1100,
     },
 
     -- Foam particles the sponge leaves on the dish (see foam.lua)
@@ -233,6 +235,12 @@ dishes_config = {
         ring_life = 0.4,
         ring_size = 130,
     },
+
+    -- Arms (one texture per character, see dsh_tex.arm): drawn this long
+    -- from the wrist (world units: off the screen), the forearm's share of
+    -- it before the sleeve (placeholders)
+    arm_length = 1400,
+    arm_skin = 0.07,
 
     -- Progress piles (see hud.lua), pixels: icons' size, squashed (seen at
     -- an angle), height between two in a pile, x jitter, distance from the

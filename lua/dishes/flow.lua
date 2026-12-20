@@ -22,7 +22,9 @@ dsh_round = {
     best = nil,         -- best time before this round (seconds), nil: none
     record = false,     -- this round beat it (or was the first one)
     on_put_away = nil,  -- function (dish, n): the n-th dish put away (the HUD)
-    on_dealt = nil,     -- function (n): the n-th dirty dish left the pile
+    -- function (n): the n-th dish leaves the dirty pile: 1 player, once
+    -- put away (its last step); split screen, once scrubbed (handed over)
+    on_left_pile = nil,
 }
 for i = 1, C.dish_count do
     dsh_round.kinds[i] = C.dish_cycle[(i - 1) % #C.dish_cycle + 1]
@@ -85,7 +87,6 @@ dsh_wash.take = function ()
     local o = dsh_owner.wash
     if (o == nil or o.view.station ~= "wash" or dsh_actor_busy_elsewhere(o, "wash")) then return nil end
     R.dealt = R.dealt + 1
-    if (R.on_dealt ~= nil) then R.on_dealt(R.dealt) end
     return dsh_dish_new(R.kinds[R.dealt])
 end
 -- Split screen: a dish handed over to another character waits hidden, in
@@ -118,6 +119,13 @@ local function passer (station, count)
     return function (d)
         local R = dsh_round
         R[count] = R[count] + 1
+        -- (scrubbed: the dirt the sponge missed is cleared here, the dish
+        -- out of view: slid out, or waiting hidden between the panels)
+        if (station == "wash")
+        then
+            dsh_dish_clear(d, "dirt")
+            if (dsh_split and R.on_left_pile ~= nil) then R.on_left_pile(R.washed) end
+        end
         local nxt = next_of[station]
         local q = R.queues[nxt]
         table.insert(q, d)
@@ -136,6 +144,7 @@ dsh_rinse.on_done = passer("rinse", "rinsed")
 dsh_dry.on_done = function (d)
     local R = dsh_round
     R.dried = R.dried + 1
+    if (not dsh_split and R.on_left_pile ~= nil) then R.on_left_pile(R.dried) end
     if (R.on_put_away ~= nil) then R.on_put_away(d, R.dried) end
     if (dsh_round_over()) then finish() end
 end

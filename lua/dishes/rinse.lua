@@ -44,21 +44,21 @@ do
     S.stream.plane.alpha = 0
     S.stream_core.plane.alpha = 0
     S.hose = dsh_limb_new(C.colors.hose, R.hose_size * R.hose_width)
-    S.sleeve = dsh_limb_new(C.colors.sleeve, R.hose_size * R.sleeve_width)
-    S.arm = dsh_limb_new(C.colors.skin, R.hose_size * R.arm_width)
+    -- Arm & sleeve: the owner's texture (dsh_tex.arm), from the wrist
+    S.arm = dsh_limb_textured(dsh_tex.arm(1), R.hose_size * R.sleeve_width, C.arm_length)
     S.gun = dsh_add(GL.Plane.new(dsh_tex.hose()))
     S.gun.scaling = vec3.new(R.hose_size, R.hose_size, 1)
 end
 
 -- The character working here holds the gun in this hand ("right", "left"):
 -- mirrored sprite, the gun on that side of the water
--- (shirt: their sleeve's color, 0xRRGGBB)
-function dsh_rinse_set_hand (hand, shirt)
+-- (who: the character's index, its arm's texture)
+function dsh_rinse_set_hand (hand, who)
     local S = dsh_rinse
-    if (shirt ~= nil and S.shirt ~= shirt)
+    if (who ~= nil and S.who ~= who)
     then
-        S.shirt = shirt
-        S.sleeve.plane.texture = dsh_color_texture(shirt)
+        S.who = who
+        S.arm.plane.texture = dsh_tex.arm(who)
     end
     if (S.hand_side == hand) then return end
     S.hand_side = hand
@@ -116,7 +116,6 @@ local function place_gun (S, wx, wy)
     local wx_, wy_ = dsh_sprite_point(x, y, size, 0, px, py)
     local arm = dsh_hand_angle(R.arm_angle, hand)
     dsh_limb_place(S.arm, wx_, wy_, R.hose_z - 1, arm, 0)
-    dsh_limb_place(S.sleeve, wx_, wy_, R.hose_z - 0.5, arm, R.sleeve_from)
     px, py = dsh_tex.point(dsh_tex.HOSE_GRIP, hand)
     local hx, hy = dsh_sprite_point(x, y, size, 0, px, py)
     dsh_limb_place(S.hose, hx, hy, R.hose_z - 1.5, dsh_hand_angle(R.hose_angle, hand), 0)

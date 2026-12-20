@@ -161,11 +161,15 @@ function dsh_chibi_update (dt, ww, wh)
         c.plane.translation = vec3.new(c.x, c.y + bob, dragged and 0.9 or 0.7)
         c.plane.scaling = vec3.new(sx, sy, 1)
         -- "z"s
-        for _, z in ipairs(c.zs) do
+        for k, z in ipairs(c.zs) do
             if (state == "sleep")
             then
                 local t = (time * 0.45 + z.phase) % 1
-                z.plane.translation = vec3.new(c.x + size * (0.3 + 0.25 * t), c.y + size * (0.3 + 0.6 * t), 0.72)
+                -- (each its own height, in the order they're drawn: a text's
+                -- invisible box writes depth, the same height would cut the
+                -- next one)
+                z.plane.translation = vec3.new(c.x + size * (0.3 + 0.25 * t), c.y + size * (0.3 + 0.6 * t),
+                    0.72 + k * 0.004)
                 z.plane.alpha = math.sin(t * math.pi)
             else
                 z.plane.alpha = 0

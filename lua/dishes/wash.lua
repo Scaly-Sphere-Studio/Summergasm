@@ -35,21 +35,21 @@ do
     S.sink = sink
 
     -- Arm (under the hand), then the hand
-    S.sleeve = dsh_limb_new(C.colors.sleeve, W.hand_size * W.sleeve_width)
-    S.arm = dsh_limb_new(C.colors.skin, W.hand_size * W.arm_width)
+    -- Arm & sleeve: the owner's texture (dsh_tex.arm), from the wrist
+    S.arm = dsh_limb_textured(dsh_tex.arm(1), W.hand_size * W.sleeve_width, C.arm_length)
     S.hand = dsh_add(GL.Plane.new(dsh_tex.hand_sponge()))
     S.hand.scaling = vec3.new(W.hand_size, W.hand_size, 1)
     S.hand.translation = vec3.new(S.x + C.dish_size * 0.6, -C.dish_size * 0.4, W.hand_z)
 end
 
 -- The character working here holds the sponge in this hand ("right", "left")
--- (shirt: their sleeve's color, 0xRRGGBB)
-function dsh_wash_set_hand (hand, shirt)
+-- (who: the character's index, its arm's texture)
+function dsh_wash_set_hand (hand, who)
     local S = dsh_wash
-    if (shirt ~= nil and S.shirt ~= shirt)
+    if (who ~= nil and S.who ~= who)
     then
-        S.shirt = shirt
-        S.sleeve.plane.texture = dsh_color_texture(shirt)
+        S.who = who
+        S.arm.plane.texture = dsh_tex.arm(who)
     end
     if (S.hand_side == hand) then return end
     S.hand_side = hand
@@ -148,8 +148,6 @@ function dsh_wash_update (dt, cursor)
         if (dsh_dish_coverage(d, "clean") >= W.done_at)
         then
             d.state = "scrubbed"
-            -- (the dirt the sponge missed: gone too, before the rinse)
-            dsh_dish_clear(d, "dirt")
             S.last_u, S.last_v = nil, nil
             set_phase(S, "done")
         end
@@ -182,7 +180,6 @@ function dsh_wash_update (dt, cursor)
     local wx, wy = dsh_sprite_point(S.hand_x, S.hand_y, size, S.wobble, px, py)
     local angle = dsh_hand_angle(W.arm_angle, S.hand_side) + S.wobble * 0.5
     dsh_limb_place(S.arm, wx, wy, W.hand_z - 1, angle, 0)
-    dsh_limb_place(S.sleeve, wx, wy, W.hand_z - 0.5, angle, W.sleeve_from)
 
     if (d ~= nil) then dsh_dish_update(d, dt) end
 end

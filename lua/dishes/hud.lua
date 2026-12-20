@@ -1,6 +1,7 @@
 -- Dishes: the progress piles, over every view. Left: the dirty dishes still
--- to wash, the next one on top (the same stains as the dish it will be);
--- when it goes into the sink it flies off. Right: the dishes put away,
+-- to do, the next one on top (the same dirt as the dish it will be); it
+-- flies off once that dish is done (1 player: put away; split screen:
+-- scrubbed, handed over). Right: the dishes put away,
 -- clean, each dropping on top with a bounce. A count under each.
 -- Icons: the dishes from above, squashed (a pile seen at an angle).
 -- Run in the scene's environment (dsh_require), after flow.lua & the UI.
@@ -34,7 +35,7 @@ end
 
 do
     -- Dirty pile: dish i at position n - i + 1 from the bottom (the next
-    -- one on top): its art & its dirt decal (dish i's, see dsh_dirt_variant)
+    -- one on top; the one being done stays until then, see on_left_pile): its art & its dirt decal (dish i's, see dsh_dirt_variant)
     -- over it. Added from the bottom up: the UI draws its planes in order,
     -- the later ones over the earlier ones.
     local kinds = dsh_round.kinds
@@ -49,8 +50,10 @@ do
     dsh_hud.clean_label = label()
 end
 
--- The n-th dirty dish left the pile (into the sink)
-dsh_round.on_dealt = function (n)
+-- The n-th dirty dish leaves the pile: scrubbed
+-- (1 player: once put away, its last step done; split screen: once
+-- scrubbed, see flow.lua)
+dsh_round.on_left_pile = function (n)
     local icon = dsh_hud.dirty[n]
     if (icon ~= nil) then icon.gone = 0 end
 end
@@ -275,8 +278,11 @@ function dsh_hud_update (dt, ww, wh)
     end
 
     local L, R = dsh_hud.dirty_label, dsh_hud.clean_label
-    set_label(L, string.format("À laver : %d", dsh_hud_dirty_count()))
-    set_label(R, string.format("Rangées : %d / %d", #dsh_hud.clean, C.dish_count))
-    L.plane.translation = vec3.new(left_x, base_y - size * H.squash / 2 - 26, 0.5)
-    R.plane.translation = vec3.new(right_x, base_y - size * H.squash / 2 - 26, 0.5)
+    -- (the dirty pile speaks for itself; the right one: done / total)
+    set_label(L, "")
+    set_label(R, string.format("%d / %d", #dsh_hud.clean, C.dish_count))
+    -- (under the icons: a text's box is invisible but writes depth, it
+    -- would cut the icons drawn after it behind it)
+    L.plane.translation = vec3.new(left_x, base_y - size * H.squash / 2 - 26, 0.05)
+    R.plane.translation = vec3.new(right_x, base_y - size * H.squash / 2 - 26, 0.05)
 end

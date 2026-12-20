@@ -44,6 +44,12 @@ then
         local plane = dsh_add(GL.Plane.new(dsh_color_texture(rgb, math.floor((alpha or 1) * 255 + 0.5))))
         return { plane = plane, width = width, length = length or 2400 }
     end
+    -- A limb drawn with a texture (an arm & its sleeve: the wrist at the
+    -- texture's top), stretched to width x length
+    function dsh_limb_textured (tex, width, length)
+        local plane = dsh_add(GL.Plane.new(tex))
+        return { plane = plane, width = width, length = length, textured = true }
+    end
     -- From (x, y) at height z, toward angle (degrees, 0: right, y up),
     -- starting from along it
     function dsh_limb_place (l, x, y, z, angle, from)
@@ -51,7 +57,14 @@ then
         local mid = (from or 0) + l.length / 2
         l.plane.translation = vec3.new(x + math.cos(a) * mid, y + math.sin(a) * mid, z)
         l.plane.rotation = vec3.new(0, 0, angle - 90)
-        l.plane.scaling = vec3.new(l.width, l.length, 1)
+        local sy = l.length
+        if (l.textured)
+        then
+            -- (a plane's height is scaling.y x the texture's height / width)
+            local w, h = texture_size(l.plane.texture)
+            if (w > 0 and h > 0) then sy = l.length * w / h end
+        end
+        l.plane.scaling = vec3.new(l.width, sy, 1)
     end
     -- World point of a sprite's texture point (tx, ty: -1..1, y down), the
     -- sprite at (x, y), size units, turned by angle (degrees)
