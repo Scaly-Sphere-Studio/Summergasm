@@ -31,13 +31,14 @@ end
 function dsh_foam_spawn (d, u, v)
     if (#d.foam >= F.max) then return nil end
     -- Scattered around the sponge, kept inside the dish
-    local a = math.random() * 2 * math.pi
-    local r = math.random() * F.scatter
-    local pu, pv = u + math.cos(a) * r, v + math.sin(a) * r
-    local du, dv = pu - 0.5, pv - 0.5
-    local lim = d.radius_uv * 0.92
-    local dist = math.sqrt(du * du + dv * dv)
-    if (dist > lim) then pu, pv = 0.5 + du / dist * lim, 0.5 + dv / dist * lim end
+    -- (a few tries inside its shape, else right where the sponge is)
+    local pu, pv = u, v
+    for k = 1, 4 do
+        local a = math.random() * 2 * math.pi
+        local r = math.random() * F.scatter
+        local tu, tv = u + math.cos(a) * r, v + math.sin(a) * r
+        if (dsh_dish_inside(d, tu, tv)) then pu, pv = tu, tv break end
+    end
     local variant = math.random(1, F.variants)
     local p = {
         u = pu, v = pv,

@@ -1,54 +1,72 @@
--- Dishes: a dish. Its planes are stacked toward the camera: the dirty dish,
--- then one painted layer per step (each a Painter, transparent where not
--- painted yet: Painter.hidden_alpha = 0, showing its own texture where
--- painted: ink_opacity = 0):
---   clean (wash):  the clean dish where the sponge scrubbed, the dirt gone
---   wet   (rinse): the clean dish, wet, where the water hit
---   dry   (dry):   the clean dish, dry, where the towel wiped
+-- Dishes: a dish. Made of its art (one texture per kind, any shape: plate,
+-- bowl, glass, fork, baguette... see config.dish_types) and generic layers
+-- over it, each clipped to the art's silhouette (Painter:setMask):
+--   dirt: a dirt decal (config.assets.dirt), shown from the start; the
+--         sponge erases it (wash)
+--   wet:  the wet film (config.assets.wet), revealed where the water hits
+--         (rinse), erased by the towel (dry)
 -- then the foam particles the sponge left on it (see foam.lua; the hose
--- washes them away).
--- Each layer also has a coverage grid: cells inside the dish's silhouette,
--- marked by the same strokes as its painter (no reading back from the GPU).
+-- washes them away). See-through art (a glass) works the same: the layers
+-- only add over it, & drying takes the film off.
+-- Steps & their coverage: "clean" (dirt erased), "wet" (film revealed),
+-- "dry" (film erased). Each keeps a grid of cells inside the art's shape
+-- (texture_alpha_grid), marked by the same strokes as its painter (no
+-- reading back the strokes from the GPU).
 -- Strokes are given in the dish's uv (0-1, v = 0 at the top, as Painter).
 -- Run in the scene's environment (dsh_require).
 
 local C = dishes_config
 
--- Layer settings: the painter's target texture & strokes
-local layer_defs = {
-    clean = function (d)
-        local W = C.wash
-        return { target = dsh_tex.dish(d.kind, false), brush = dsh_tex.brush("scrub"), color = W.color,
-            ink = W.ink, radius = W.brush_radius, spacing = W.brush_spacing, reach = W.reach }
-    end,
-    wet = function (d)
-        local R = C.rinse
-        return { target = dsh_tex.wet(d.kind), brush = dsh_tex.brush("spray"), color = { 1, 1, 1 },
-            ink = 0, radius = R.brush_radius, spacing = R.brush_spacing, reach = R.reach }
-    end,
-    dry = function (d)
-        local D = C.dry
-        return { target = dsh_tex.dish(d.kind, false), brush = dsh_tex.brush("towel"), color = { 1, 1, 1 },
-            ink = 0, radius = D.brush_radius, spacing = D.brush_spacing, reach = D.reach }
-    end,
+-- Steps: their layer, erasing or revealing, their brush's settings
+local steps = {
+    clean = { layer = "dirt", erase = true, cfg = function () return C.wash end },
+    wet = { layer = "wet", erase = false, cfg = function () return C.rinse end },
+    dry = { layer = "wet", erase = true, cfg = function () return C.dry end },
 }
--- Order toward the camera (z offset of each layer above the dish)
-local layer_order = { "clean", "wet", "dry" }
+-- Layers toward the camera (z offset of each above the art), the step that
+-- sets their painter's radius
+local layer_order = { "dirt", "wet" }
+local layer_base = { dirt = "clean", wet = "wet" }
 
 local next_id = 0
 
--- Is the cell's center inside the silhouette (uv radius r around the center)
-local function grid_new (r)
+-- Shape of the art as cells (nil while its texture loads), cached per kind
+local shapes = {}
+local function shape_of (kind)
+    if (shapes[kind] ~= nil) then return shapes[kind] end
     local n = C.coverage.cells
-    local g = { n = n, cells = {}, valid = 0, covered = 0 }
+    local cells = texture_alpha_grid(dsh_tex.dish_art(kind), n, C.coverage.alpha)
+    if (cells == nil) then return nil end
+    -- (a cell counts if it's well inside: its neighbors in the shape too, so
+    -- the brush's soft edge can cover it)
+    local inside = {}
+    local count, reach = 0, 0
     for j = 0, n - 1 do
         for i = 0, n - 1 do
-            local u, v = (i + 0.5) / n - 0.5, (j + 0.5) / n - 0.5
-            local inside = u * u + v * v <= r * r
-            g.cells[j * n + i] = inside and 0 or false
-            if (inside) then g.valid = g.valid + 1 end
+            local ok = cells[j * n + i + 1]
+            if (ok and C.coverage.shrink)
+            then
+                for _, o in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+                    local ii, jj = i + o[1], j + o[2]
+                    if (ii < 0 or jj < 0 or ii >= n or jj >= n or not cells[jj * n + ii + 1]) then ok = false end
+                end
+            end
+            inside[j * n + i] = ok
+            if (ok)
+            then
+                count = count + 1
+                local u, v = (i + 0.5) / n - 0.5, (j + 0.5) / n - 0.5
+                reach = math.max(reach, math.sqrt(u * u + v * v) + 0.5 / n)
+            end
         end
     end
+    shapes[kind] = { n = n, inside = inside, count = count, reach = reach }
+    return shapes[kind]
+end
+
+local function grid_new (shape)
+    local g = { n = shape.n, cells = {}, valid = shape.count, covered = 0 }
+    for k, ok in pairs(shape.inside) do g.cells[k] = ok and 0 or false end
     return g
 end
 
@@ -76,6 +94,27 @@ local function grid_mark (g, u, v, reach)
     return new
 end
 
+-- Its grids, once the art's shape is known
+local function ensure_grids (d)
+    if (d.grids ~= nil) then return true end
+    local shape = shape_of(d.kind)
+    if (shape == nil) then return false end
+    d.shape = shape
+    d.grids = { clean = grid_new(shape), wet = grid_new(shape), dry = grid_new(shape) }
+    d.radius_uv = shape.reach
+    return true
+end
+
+local function new_painter (target, brush, radius, spacing, mask)
+    local p = Painter.new(target, brush, C.texture_size, vec3.new(1, 1, 1), 1, 1)
+    p.hidden_alpha = 0
+    p.ink_opacity = 0
+    p.radius = radius
+    p:setSpacing(radius * spacing)
+    p:setMask(mask)
+    return p
+end
+
 -- New dirty dish of a kind (see config.dish_types), added to the scene
 function dsh_dish_new (kind)
     next_id = next_id + 1
@@ -87,31 +126,23 @@ function dsh_dish_new (kind)
         foam = {},          -- foam particles on it (see foam.lua)
         layers = {},
         x = 0, y = 0, z = 0,
-        radius_uv = T.radius / 2,   -- silhouette's radius in uv
+        size = T.size or C.dish_size,
+        dirt = dsh_dirt_variant(next_id),
+        radius_uv = 0.5,    -- how far its shape reaches from the center (uv), once known
     }
-    d.base = dsh_add(GL.Plane.new(dsh_tex.dish(kind, true, next_id * 7 + 3)))
-    for _, name in ipairs(layer_order) do
-        local def = layer_defs[name](d)
-        local p = Painter.new(def.target, def.brush, C.texture_size,
-            vec3.new(def.color[1], def.color[2], def.color[3]), 1, 1)
-        -- Transparent where not painted, the layer's own texture where
-        -- painted (an older executable: night tinted, inked)
-        local ok = pcall(function ()
-            p.hidden_alpha = 0
-            p.ink_opacity = def.ink or 1
-        end)
-        if (not ok and not dsh_warned_painter)
-        then
-            dsh_warned_painter = true
-            print("dishes: Painter.hidden_alpha / ink_opacity missing, rebuild Summergasm")
-        end
-        p.radius = def.radius
-        p:setSpacing(def.radius * def.spacing)
-        local plane = dsh_add(GL.Plane.new(p.texture))
-        d.layers[name] = { painter = p, plane = plane, def = def,
-            -- (a margin inside the rim: the brush's edge is soft)
-            grid = grid_new(d.radius_uv - 0.5 / C.coverage.cells) }
+    local art = dsh_tex.dish_art(kind)
+    d.base = dsh_add(GL.Plane.new(art))
+    -- Dirt: the decal, shown, the sponge erasing it
+    local W, R = C.wash, C.rinse
+    local dirt = new_painter(dsh_tex.dirt(d.dirt), dsh_tex.brush("scrub"), W.brush_radius, W.brush_spacing, art)
+    dirt.revealed = true
+    -- Wet film: revealed by the water, erased by the towel (its brush)
+    local wet = new_painter(dsh_tex.wet_film(), dsh_tex.brush("spray"), R.brush_radius, R.brush_spacing, art)
+    wet:setEraseBrush(dsh_tex.brush("towel"))
+    for name, p in pairs({ dirt = dirt, wet = wet }) do
+        d.layers[name] = { painter = p, plane = dsh_add(GL.Plane.new(p.texture)) }
     end
+    ensure_grids(d)
     dsh_dish_place(d, 0, 0, 0)
     return d
 end
@@ -126,7 +157,7 @@ end
 -- Center of the dish in the world (the layers above it, toward the camera)
 function dsh_dish_place (d, x, y, z)
     d.x, d.y, d.z = x, y, z or 0
-    local size = C.dish_size
+    local size = d.size
     local alpha = d.hidden and 0 or 1
     d.base.translation = vec3.new(x, y, d.z)
     d.base.scaling = vec3.new(size, size, 1)
@@ -137,7 +168,7 @@ function dsh_dish_place (d, x, y, z)
         then
             l.plane.translation = vec3.new(x, y, d.z + k * 0.5)
             l.plane.scaling = vec3.new(size, size, 1)
-            l.plane.alpha = alpha
+            l.plane.alpha = l.cleared and 0 or alpha
         end
     end
     dsh_foam_place(d)
@@ -157,52 +188,81 @@ end
 
 -- World point (on the dish's plane) to the dish's uv, and back
 function dsh_dish_uv (d, wx, wy)
-    local size = C.dish_size
-    return (wx - d.x) / size + 0.5, 0.5 - (wy - d.y) / size
+    return (wx - d.x) / d.size + 0.5, 0.5 - (wy - d.y) / d.size
 end
 function dsh_dish_world (d, u, v)
-    local size = C.dish_size
-    return d.x + (u - 0.5) * size, d.y + (0.5 - v) * size, d.z
+    return d.x + (u - 0.5) * d.size, d.y + (0.5 - v) * d.size, d.z
 end
 
--- Inside the dish's silhouette
+-- Inside the dish's shape (false while its art loads)
 function dsh_dish_inside (d, u, v)
-    local du, dv = u - 0.5, v - 0.5
-    return du * du + dv * dv <= d.radius_uv * d.radius_uv
+    if (not ensure_grids(d)) then return false end
+    local n = d.shape.n
+    local i, j = math.floor(u * n), math.floor(v * n)
+    if (i < 0 or j < 0 or i >= n or j >= n) then return false end
+    return d.shape.inside[j * n + i] == true
 end
 
--- Paints a layer from uv a to b (a nil: a single stamp at b). Returns how
--- many of its cells this newly covered.
-function dsh_dish_paint (d, name, au, av, bu, bv)
-    local l = d.layers[name]
-    if (l == nil) then return 0 end
-    local reach = l.def.reach
+-- Paints a step ("clean", "wet", "dry") from uv a to b (a nil: a single
+-- stamp at b). Returns how many of its cells this newly covered.
+function dsh_dish_paint (d, step, au, av, bu, bv)
+    local st = steps[step]
+    local l = d.layers[st.layer]
+    if (l == nil or not ensure_grids(d)) then return 0 end
+    local K = st.cfg()
+    local base = steps[layer_base[st.layer]].cfg()
+    local p = l.painter
+    -- (the pen: erasing or not, its size from the layer's radius)
+    p.stamp_erase = st.erase
+    p.stamp_scale = K.brush_radius / base.brush_radius
+    p:setSpacing(K.brush_radius * K.brush_spacing)
+    local g = d.grids[step]
+    local reach = K.reach
     if (au == nil)
     then
-        l.painter:pushPoint(vec2.new(bu, bv), vec2.new(1, 0))
-        return grid_mark(l.grid, bu, bv, reach)
+        p:pushPoint(vec2.new(bu, bv), vec2.new(1, 0))
+        return grid_mark(g, bu, bv, reach)
     end
-    l.painter:pushSegment(vec2.new(au, av), vec2.new(bu, bv))
+    p:pushSegment(vec2.new(au, av), vec2.new(bu, bv))
     -- The grid: marked every half cell along the segment
     local du, dv = bu - au, bv - av
     local len = math.sqrt(du * du + dv * dv)
-    local steps = math.max(1, math.ceil(len * l.grid.n * 2))
+    local count = math.max(1, math.ceil(len * g.n * 2))
     local new = 0
-    for s = 1, steps do
-        local t = s / steps
-        new = new + grid_mark(l.grid, au + du * t, av + dv * t, reach)
+    for s = 1, count do
+        local t = s / count
+        new = new + grid_mark(g, au + du * t, av + dv * t, reach)
     end
     return new
 end
 
--- Share (0-1) of the layer's cells covered
-function dsh_dish_coverage (d, name)
-    local l = d.layers[name]
-    if (l == nil or l.grid.valid == 0) then return 0 end
-    return l.grid.covered / l.grid.valid
+-- A layer gone for good (what the brush missed): "dirt" once scrubbed,
+-- "wet" once dried
+function dsh_dish_clear (d, layer)
+    local l = d.layers[layer]
+    if (l == nil) then return end
+    -- (nothing revealed & no start: the layer shows nothing)
+    l.painter.revealed = false
+    l.cleared = true
+    -- (the wet film: erased as well, its revealed parts)
+    if (layer == "wet") then l.plane.alpha = 0 end
+end
+
+-- Share (0-1) of a step's cells covered
+function dsh_dish_coverage (d, step)
+    if (d.grids == nil or d.grids[step] == nil or d.grids[step].valid == 0) then return 0 end
+    local g = d.grids[step]
+    return g.covered / g.valid
+end
+
+-- A step's grid (the AI looks for the cells left), nil while loading
+function dsh_dish_grid (d, step)
+    if (not ensure_grids(d)) then return nil end
+    return d.grids[step]
 end
 
 function dsh_dish_update (d, dt)
+    ensure_grids(d)
     for _, l in pairs(d.layers) do l.painter:update(dt) end
     dsh_foam_update(d, dt)
 end

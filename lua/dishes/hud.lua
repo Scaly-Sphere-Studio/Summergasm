@@ -34,14 +34,16 @@ end
 
 do
     -- Dirty pile: dish i at position n - i + 1 from the bottom (the next
-    -- one on top). Its stains: dish i's (see dsh_dish_new's seed). Added
-    -- from the bottom up: the UI draws its planes in order, the later ones
-    -- over the earlier ones.
+    -- one on top): its art & its dirt decal (dish i's, see dsh_dirt_variant)
+    -- over it. Added from the bottom up: the UI draws its planes in order,
+    -- the later ones over the earlier ones.
     local kinds = dsh_round.kinds
     for i = #kinds, 1, -1 do
-        local plane = GL.Plane.new(dsh_tex.dish(kinds[i], true, i * 7 + 3))
+        local plane = GL.Plane.new(dsh_tex.dish_art(kinds[i]))
         dsh_ui:addPlane(plane)
-        dsh_hud.dirty[i] = { plane = plane, kind = kinds[i], gone = nil }
+        local overlay = GL.Plane.new(dsh_tex.overlay(kinds[i], "dirt", dsh_dirt_variant(i)))
+        dsh_ui:addPlane(overlay)
+        dsh_hud.dirty[i] = { plane = plane, overlay = overlay, kind = kinds[i], gone = nil }
     end
     dsh_hud.dirty_label = label()
     dsh_hud.clean_label = label()
@@ -54,7 +56,7 @@ dsh_round.on_dealt = function (n)
 end
 -- A dish put away: a clean icon drops on the right pile
 dsh_round.on_put_away = function (d, n)
-    local plane = GL.Plane.new(dsh_tex.dish(d.kind, false))
+    local plane = GL.Plane.new(dsh_tex.dish_art(d.kind))
     dsh_ui:addPlane(plane)
     table.insert(dsh_hud.clean, { plane = plane, kind = d.kind, age = 0 })
 end
@@ -74,6 +76,15 @@ local function place (plane, x, y, i, s, alpha)
     plane.scaling = vec3.new(s, s * H.squash, 1)
     plane.alpha = alpha or 1
 end
+-- An icon's planes: its art & the layer over it (dirt, wet), if any
+local function place_icon (icon, x, y, i, s, alpha)
+    place(icon.plane, x, y, i, s, alpha)
+    if (icon.overlay ~= nil)
+    then
+        place(icon.overlay, x, y, i, s, alpha)
+        icon.overlay.translation = vec3.new(x, y, 0.1 + i * 0.01 + 0.002)
+    end
+end
 
 -- Piles between the split screen panels: the dishes handed over to the
 -- next character, waiting (see flow.lua). Each queue crossing two panels
@@ -83,9 +94,14 @@ end
 -- bubbles (breathing); wet ones shine (a glint sweeping over) & drip.
 dsh_hud.queues = { rinse = {}, dry = {} }
 local function queue_icon (station, d)
-    local tex = station == "rinse" and dsh_tex.dish(d.kind, false) or dsh_tex.wet(d.kind)
-    local icon = { dish = d, plane = GL.Plane.new(tex), age = 0, y = nil, gone = nil }
+    -- (its art; wet: the wet film over it)
+    local icon = { dish = d, plane = GL.Plane.new(dsh_tex.dish_art(d.kind)), age = 0, y = nil, gone = nil }
     dsh_ui:addPlane(icon.plane)
+    if (station == "dry")
+    then
+        icon.overlay = GL.Plane.new(dsh_tex.overlay(d.kind, "wet"))
+        dsh_ui:addPlane(icon.overlay)
+    end
     icon.extras = {}
     local function extra (tex, kind, ox, oy, size, phase)
         local e = { plane = GL.Plane.new(tex), kind = kind, ox = ox, oy = oy, size = size, phase = phase }
@@ -147,6 +163,7 @@ local function update_queues (dt, ww, wh)
                 if (icon.gone >= H.fly_time)
                 then
                     icon.plane.alpha = 0
+                    if (icon.overlay ~= nil) then icon.overlay.alpha = 0 end
                     for _, e in ipairs(icon.extras) do e.plane.alpha = 0 end
                     table.remove(icons, i)
                 end
@@ -181,6 +198,12 @@ local function update_queues (dt, ww, wh)
             icon.plane.translation = vec3.new(px, py, z)
             icon.plane.scaling = vec3.new(s, s * H.squash, 1)
             icon.plane.alpha = alpha
+            if (icon.overlay ~= nil)
+            then
+                icon.overlay.translation = vec3.new(px, py, z + 0.002)
+                icon.overlay.scaling = vec3.new(s, s * H.squash, 1)
+                icon.overlay.alpha = alpha
+            end
             for _, e in ipairs(icon.extras) do
                 local t = icon.age + e.phase
                 local ex, ey, es, ea = px + e.ox * s, py + e.oy * s, e.size * s, alpha
@@ -225,17 +248,18 @@ function dsh_hud_update (dt, ww, wh)
         local y = base_y + (pos - 1) * H.step
         if (icon.gone == nil)
         then
-            place(icon.plane, x, y, pos, size)
+            place_icon(icon, x, y, pos, size)
         elseif (icon.gone < H.fly_time)
         then
             -- Flies off toward the middle, up, fading
             icon.gone = icon.gone + dt
             local k = math.min(icon.gone / H.fly_time, 1)
             local e = k * k
-            place(icon.plane, x + (ww * 0.25) * e, y + 80 * math.sin(k * math.pi) + 40 * k, n + 1,
+            place_icon(icon, x + (ww * 0.25) * e, y + 80 * math.sin(k * math.pi) + 40 * k, n + 1,
                 size * (1 + 0.3 * k), 1 - k)
         else
             icon.plane.alpha = 0
+            icon.overlay.alpha = 0
         end
     end
 

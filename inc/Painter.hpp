@@ -47,6 +47,19 @@ public:
     // strokes just reveal it, e.g. a layer of foam)
     void setInkOpacity(float opacity) noexcept { _ink_opacity = std::clamp(opacity, 0.f, 1.f); };
     inline float getInkOpacity() const noexcept { return _ink_opacity; };
+    // Silhouette clipping everything (strokes & result): where the mask's
+    // alpha is over a small threshold (a see-through dish keeps its whole
+    // shape). nullptr: none, the target's alpha limits the strokes.
+    void setMask(SSS::GL::Texture::Shared mask) noexcept { _mask = std::move(mask); };
+    // Pen state: the stamps pushed from now on erase (hide again what was
+    // revealed, or what starts revealed), with the erase brush if one is
+    // set (else the brush)
+    void setStampErase(bool erase) noexcept { _stamp_erase = erase; };
+    inline bool getStampErase() const noexcept { return _stamp_erase; };
+    void setEraseBrush(SSS::GL::Texture::Shared brush) noexcept { _erase_brush = std::move(brush); };
+    // Starts fully revealed (the strokes can only erase it), false by default
+    void setRevealed(bool revealed) noexcept { _revealed = revealed; };
+    inline bool getRevealed() const noexcept { return _revealed; };
 
     // Size of a stamp, in uv (fraction of the target's width)
     void setRadius(float radius) noexcept { _radius = radius; };
@@ -109,8 +122,10 @@ private:
 
     SSS::GL::Texture::Shared _target;
     SSS::GL::Texture::Shared _brush;
+    SSS::GL::Texture::Shared _erase_brush;  // Erasing stamps' brush, nullptr: _brush
+    SSS::GL::Texture::Shared _mask;         // Silhouette, nullptr: none
     SSS::GL::Texture::Shared _ink;      // Premultiplied strokes, redrawn each frame
-    SSS::GL::Texture::Shared _reveal;   // Max of the stamps, kept
+    SSS::GL::Texture::Shared _reveal;   // Max of the stamps, kept: r revealing, g erasing
     SSS::GL::Texture::Shared _baked;    // Premultiplied faded strokes, kept: the ink starts from it
     SSS::GL::Texture::Shared _shown;    // Composed result
     int _size;
@@ -119,6 +134,8 @@ private:
     glm::vec3 _night{ 0.09f, 0.11f, 0.2f };
     float _hidden_alpha{ 1.f };
     float _ink_opacity{ 1.f };
+    bool _stamp_erase{ false };
+    bool _revealed{ false };
     float _lifetime;
     float _floor;
     float _radius{ 0.06f };

@@ -14,11 +14,12 @@ local C = dishes_config
 local station_of = function (name)
     return ({ wash = dsh_wash, rinse = dsh_rinse, dry = dsh_dry })[name]
 end
-local layer_of = { wash = "clean", dry = "dry" }
+local step_of = { wash = "clean", dry = "dry" }
 
 -- Nearest cell of the layer not covered yet, from (u, v): its center (uv)
-local function nearest_cell (d, layer, u, v)
-    local g = d.layers[layer].grid
+local function nearest_cell (d, step, u, v)
+    local g = dsh_dish_grid(d, step)
+    if (g == nil) then return nil end
     local n = g.n
     local best, bu, bv = math.huge, nil, nil
     for j = 0, n - 1 do
@@ -53,7 +54,7 @@ local function pick (station, d, x, y)
     then
         tu, tv = nearest_foam(d, u, v)
     else
-        tu, tv = nearest_cell(d, layer_of[station], u, v)
+        tu, tv = nearest_cell(d, step_of[station], u, v)
     end
     if (tu == nil) then return nil end
     return dsh_dish_world(d, tu, tv)

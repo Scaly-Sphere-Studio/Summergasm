@@ -37,17 +37,24 @@ do
     -- Arm (under the hand), then the hand
     S.sleeve = dsh_limb_new(C.colors.sleeve, W.hand_size * W.sleeve_width)
     S.arm = dsh_limb_new(C.colors.skin, W.hand_size * W.arm_width)
-    S.hand = dsh_add(GL.Plane.new(dsh_tex.hand_sponge("right")))
+    S.hand = dsh_add(GL.Plane.new(dsh_tex.hand_sponge()))
     S.hand.scaling = vec3.new(W.hand_size, W.hand_size, 1)
     S.hand.translation = vec3.new(S.x + C.dish_size * 0.6, -C.dish_size * 0.4, W.hand_z)
 end
 
 -- The character working here holds the sponge in this hand ("right", "left")
-function dsh_wash_set_hand (hand)
+-- (shirt: their sleeve's color, 0xRRGGBB)
+function dsh_wash_set_hand (hand, shirt)
     local S = dsh_wash
+    if (shirt ~= nil and S.shirt ~= shirt)
+    then
+        S.shirt = shirt
+        S.sleeve.plane.texture = dsh_color_texture(shirt)
+    end
     if (S.hand_side == hand) then return end
     S.hand_side = hand
-    S.hand.texture = dsh_tex.hand_sponge(hand)
+    -- (one texture, the right hand's: a left hand is drawn mirrored)
+    S.mirror = dsh_hand_sign(hand)
 end
 
 local function ease_out (t) return 1 - (1 - t) * (1 - t) * (1 - t) end
@@ -141,6 +148,8 @@ function dsh_wash_update (dt, cursor)
         if (dsh_dish_coverage(d, "clean") >= W.done_at)
         then
             d.state = "scrubbed"
+            -- (the dirt the sponge missed: gone too, before the rinse)
+            dsh_dish_clear(d, "dirt")
             S.last_u, S.last_v = nil, nil
             set_phase(S, "done")
         end
@@ -168,7 +177,7 @@ function dsh_wash_update (dt, cursor)
     local size = W.hand_size * press
     S.hand.translation = vec3.new(S.hand_x, S.hand_y, W.hand_z)
     S.hand.rotation = vec3.new(0, 0, S.wobble)
-    S.hand.scaling = vec3.new(size, size, 1)
+    S.hand.scaling = vec3.new(size * (S.mirror or 1), size, 1)
     local px, py = dsh_tex.point(dsh_tex.SPONGE_WRIST, S.hand_side)
     local wx, wy = dsh_sprite_point(S.hand_x, S.hand_y, size, S.wobble, px, py)
     local angle = dsh_hand_angle(W.arm_angle, S.hand_side) + S.wobble * 0.5

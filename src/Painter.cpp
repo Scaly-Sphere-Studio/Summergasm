@@ -136,6 +136,9 @@ void Painter::pushPoint(glm::vec2 uv, glm::vec2 dir)
     p.dir = dir;
     p.color = glm::vec4(c, glm::clamp(_stamp_strength, 0.f, 1.f));
     p.brush_index = _nextRandom() % brush_variants;
+    // (bit 4: an erasing stamp, see painter_stamp.vert)
+    if (_stamp_erase)
+        p.brush_index |= 16u;
     p.scale = std::max(_stamp_scale, 0.f);
     p.age = 0.f;
     p.seed = _nextFloat();
@@ -272,10 +275,15 @@ void Painter::_drawStamps(size_t count)
     _stamp_shader->use();
     _stamp_shader->setUniform("u_Target", 0);
     _stamp_shader->setUniform("u_Brush", 1);
+    _stamp_shader->setUniform("u_EraseBrush", 2);
+    _stamp_shader->setUniform("u_Mask", 3);
+    _stamp_shader->setUniform("u_HasMask", _mask ? 1 : 0);
     _stamp_shader->setUniform("u_Size", glm::vec2(_radius * brush_aspect, _radius));
     _stamp_shader->setUniform("u_Floor", _floor);
     bindTexture(0, _target);
     bindTexture(1, _brush);
+    bindTexture(2, _erase_brush ? _erase_brush : _brush);
+    bindTexture(3, _mask ? _mask : _target);
 
     glBindVertexArray(_vao);
     glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(count));
@@ -312,9 +320,13 @@ void Painter::_compose()
     _compose_shader->setUniform("u_Night", _night);
     _compose_shader->setUniform("u_HiddenAlpha", _hidden_alpha);
     _compose_shader->setUniform("u_InkOpacity", _ink_opacity);
+    _compose_shader->setUniform("u_Mask", 3);
+    _compose_shader->setUniform("u_HasMask", _mask ? 1 : 0);
+    _compose_shader->setUniform("u_Revealed", _revealed ? 1 : 0);
     bindTexture(0, _target);
     bindTexture(1, _ink);
     bindTexture(2, _reveal);
+    bindTexture(3, _mask ? _mask : _target);
 
     glBindVertexArray(_vao);
     glDrawArrays(GL_TRIANGLES, 0, 3);

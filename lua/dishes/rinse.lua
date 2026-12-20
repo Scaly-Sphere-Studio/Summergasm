@@ -46,17 +46,24 @@ do
     S.hose = dsh_limb_new(C.colors.hose, R.hose_size * R.hose_width)
     S.sleeve = dsh_limb_new(C.colors.sleeve, R.hose_size * R.sleeve_width)
     S.arm = dsh_limb_new(C.colors.skin, R.hose_size * R.arm_width)
-    S.gun = dsh_add(GL.Plane.new(dsh_tex.hose("right")))
+    S.gun = dsh_add(GL.Plane.new(dsh_tex.hose()))
     S.gun.scaling = vec3.new(R.hose_size, R.hose_size, 1)
 end
 
 -- The character working here holds the gun in this hand ("right", "left"):
 -- mirrored sprite, the gun on that side of the water
-function dsh_rinse_set_hand (hand)
+-- (shirt: their sleeve's color, 0xRRGGBB)
+function dsh_rinse_set_hand (hand, shirt)
     local S = dsh_rinse
+    if (shirt ~= nil and S.shirt ~= shirt)
+    then
+        S.shirt = shirt
+        S.sleeve.plane.texture = dsh_color_texture(shirt)
+    end
     if (S.hand_side == hand) then return end
     S.hand_side = hand
-    S.gun.texture = dsh_tex.hose(hand)
+    -- (one texture, the right hand's: a left hand is drawn mirrored)
+    S.gun.scaling = vec3.new(R.hose_size * dsh_hand_sign(hand), R.hose_size, 1)
     S.stream_angle = math.deg(math.atan(-R.nozzle_dy, -R.nozzle_dx * dsh_hand_sign(hand)))
 end
 

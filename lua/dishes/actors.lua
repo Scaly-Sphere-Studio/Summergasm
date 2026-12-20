@@ -31,6 +31,8 @@ for i, roles in ipairs(mode.roles) do
         index = i,
         name = ch.name or ("Perso " .. i),
         hand = ch.hand or "right",
+        shirt = ch.shirt,
+        idle = 0,           -- seconds with nothing to do (asleep after a while)
         ai = i > 1,
         skill = ch.ai,
         roles = {},
@@ -149,7 +151,26 @@ function dsh_actors_assign ()
         for _, r in ipairs(a.roles) do dsh_owner[r] = a end
     end
     local set = { wash = dsh_wash_set_hand, rinse = dsh_rinse_set_hand, dry = dsh_dry_set_hand }
-    for st, a in pairs(dsh_owner) do set[st](a.hand) end
+    for st, a in pairs(dsh_owner) do set[st](a.hand, a.shirt) end
+end
+
+-- Two characters swap their stations (the role bar): their panels swap
+-- places (kept in the stations' order), each one goes to its new stations
+function dsh_actors_swap (a, b)
+    if (a == b) then return end
+    a.roles, b.roles = b.roles, a.roles
+    a.brain, b.brain = nil, nil
+    a.idle, b.idle = 0, 0
+    dsh_actors_assign()
+    for _, x in ipairs({ a, b }) do dsh_actor_go(x, x.roles[1]) end
+end
+
+-- Nothing to do: none of its stations has a dish or a queue
+function dsh_actor_idle (a)
+    for _, r in ipairs(a.roles) do
+        if (dsh_station_has_work(r)) then return false end
+    end
+    return true
 end
 function dsh_set_player_hand (hand)
     dsh_player.hand = hand
@@ -162,12 +183,8 @@ end
 -- the characters' labels. Returns the planes to put first in dsh_ui.
 function dsh_actors_attach ()
     local planes = {}
-    if (not dsh_split)
-    then
-        window:addRenderer(dsh_player.scene)
-        return planes
-    end
-    for _, a in ipairs(dsh_actors) do
+    if (not dsh_split) then window:addRenderer(dsh_player.scene) end
+    for _, a in ipairs(dsh_split and dsh_actors or {}) do
         a.sub = SubScene.new(64, 64)
         a.sub:addRenderer(a.scene)
         -- (the counter & the wall cover it all: see-through planes mustn't
@@ -177,7 +194,7 @@ function dsh_actors_attach ()
         table.insert(planes, a.screen)
     end
     dsh_separators = {}
-    for i = 2, #dsh_actors do
+    for i = 2, (dsh_split and #dsh_actors or 1) do
         local sep = GL.Plane.new(dsh_color_texture(0x2b2b33))
         table.insert(dsh_separators, sep)
         table.insert(planes, sep)
@@ -207,12 +224,24 @@ function dsh_actors_detach ()
     end
 end
 
--- Lays the panels out (side by side, the player's on the left)
-local function layout (ww, wh)
+-- Lays the panels out: side by side in their stations' order (wash,
+-- rinse, dry), sliding to their new place after a swap
+local step_of = { wash = 1, rinse = 2, dry = 3 }
+local function layout (ww, wh, dt)
     local n = #dsh_actors
-    for i, a in ipairs(dsh_actors) do
-        local x0 = math.floor((i - 1) * ww / n)
-        local x1 = math.floor(i * ww / n)
+    local order = {}
+    for _, a in ipairs(dsh_actors) do table.insert(order, a) end
+    table.sort(order, function (p, q) return step_of[p.roles[1]] < step_of[q.roles[1]] end)
+    for slot, a in ipairs(order) do
+        a.slot = slot
+        a.slot_pos = a.slot_pos or slot
+        local k = 1 - math.exp(-dt * 5 / C.chibi.swap_time)
+        a.slot_pos = a.slot_pos + (slot - a.slot_pos) * k
+        if (math.abs(a.slot_pos - slot) < 0.002) then a.slot_pos = slot end
+    end
+    for _, a in ipairs(dsh_actors) do
+        local x0 = math.floor((a.slot_pos - 1) * ww / n)
+        local x1 = math.floor(x0 + ww / n)
         a.panel.x0, a.panel.w, a.panel.h = x0, x1 - x0, wh
         if (a.sub ~= nil and (a.sub.width ~= a.panel.w or a.sub.height ~= wh))
         then
@@ -232,7 +261,7 @@ local function layout (ww, wh)
     end
     for i, sep in ipairs(dsh_separators or {}) do
         sep.scaling = vec3.new(6, wh, 1)
-        sep.translation = vec3.new(-ww / 2 + dsh_actors[i + 1].panel.x0, 0, 0.05)
+        sep.translation = vec3.new(-ww / 2 + math.floor(i * ww / n), 0, 0.05)
     end
 end
 
@@ -246,10 +275,11 @@ end
 
 -- Every frame, before the stations: views, where each one goes
 function dsh_actors_update (dt, ww, wh)
-    layout(ww, wh)
+    layout(ww, wh, dt)
     for _, a in ipairs(dsh_actors) do
         think(a)
         view_update(a, dt)
+        a.idle = dsh_actor_idle(a) and a.idle + dt or 0
     end
 end
 -- Every frame, after the stations: draws the panels

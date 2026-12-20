@@ -30,20 +30,6 @@ local function asset (path)
     return nil
 end
 
--- Shapes mirrored left to right (petanque_tex.sdf's lists): a left hand
-local function mirror (shapes)
-    local out = {}
-    for _, s in ipairs(shapes) do
-        local m = {}
-        for k, v in pairs(s) do m[k] = v end
-        for _, k in ipairs({ "x", "x1", "x2", "x3" }) do
-            if (m[k] ~= nil) then m[k] = -m[k] end
-        end
-        table.insert(out, m)
-    end
-    return out
-end
-
 -- Sign of x for a hand: 1 right, -1 left
 function dsh_hand_sign (hand)
     return hand == "left" and -1 or 1
@@ -57,29 +43,17 @@ function dsh_hand_angle (angle, hand)
     return hand == "left" and 180 - angle or angle
 end
 
--- Art of a hand: assets[name] (right) or assets[name .. "_left"]
-local function hand_asset (name, hand)
-    if (hand == "left")
-    then
-        local tex = asset(C.assets[name .. "_left"])
-        if (tex == nil and C.assets[name] ~= nil)
-        then
-            print("dishes: " .. name .. "_left missing in config.assets, placeholder drawn")
-        end
-        return tex
-    end
-    return asset(C.assets[name])
-end
-
 local function cached (key, make)
     if (cache[key] == nil) then cache[key] = make() end
     return cache[key]
 end
 
 function dsh_color_texture (rgb, alpha)
-    local tex = GL.Texture.new()
-    tex:setColor(RGBA.new((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff, alpha or 255))
-    return tex
+    return cached(string.format("color:%06x:%d", rgb, alpha or 255), function ()
+        local tex = GL.Texture.new()
+        tex:setColor(RGBA.new((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff, alpha or 255))
+        return tex
+    end)
 end
 
 -- Looks of each dish kind: { rim, well, decor } colors
@@ -91,7 +65,7 @@ local looks = {
 
 -- Shapes of a clean dish (petanque_tex.sdf: -1..1, y down)
 local function dish_shapes (kind)
-    local r = C.dish_types[kind].radius
+    local r = C.dish_types[kind].radius or 0.9
     local k = looks[kind]
     local s = {}
     if (kind == "glass")
@@ -117,46 +91,108 @@ local function dish_shapes (kind)
     return s
 end
 
--- Dish texture: clean, or dirty (stains & crumbs over it, seed: their layout)
-function dsh_tex.dish (kind, dirty, seed)
-    local key = string.format("dish:%s:%s:%d", kind, tostring(dirty), dirty and seed or 0)
-    return cached(key, function ()
-        local art = (C.assets.dish[kind] or {})[dirty and "dirty" or "clean"]
-        local tex = asset(art)
+-- A dish's art: config.dish_types[kind].art, else a placeholder (kinds
+-- with looks above; any other: a plain disc). Any shape, its alpha the
+-- silhouette (see-through allowed: a glass).
+function dsh_tex.dish_art (kind)
+    return cached("art:" .. kind, function ()
+        local T = C.dish_types[kind] or {}
+        local tex = asset(T.art)
         if (tex ~= nil) then return tex end
-        local s = dish_shapes(kind)
-        if (dirty)
+        if (looks[kind] == nil)
         then
-            local T = C.dish_types[kind]
-            local rand = rng(seed)
-            local stains = { 0x8a5a2b, 0xb5651d, 0x6b4a2f, 0xc98b3a, 0x7a3b22 }
-            for i = 1, T.stains do
-                local a = rand(0, 2 * math.pi)
-                local d = rand(0, T.radius * 0.7)
-                local x, y = math.cos(a) * d, math.sin(a) * d
-                local color = stains[math.floor(rand(1, #stains + 0.999))]
-                if (rand(0, 1) < 0.35)
-                then
-                    -- Smear
-                    local b = rand(0, 2 * math.pi)
-                    local l = rand(0.1, 0.25)
-                    table.insert(s, { shape = "segment", x1 = x, y1 = y, x2 = x + math.cos(b) * l,
-                        y2 = y + math.sin(b) * l, r = rand(0.03, 0.07), color = color, alpha = rand(0.5, 0.8) })
-                else
-                    table.insert(s, { shape = "circle", x = x, y = y, r = rand(0.04, 0.14) * T.radius,
-                        color = color, alpha = rand(0.55, 0.85) })
-                end
+            return petanque_tex.sdf(C.texture_size, {
+                { shape = "circle", x = 0, y = 0, r = T.radius or 0.9, color = 0xeeeeee } })
+        end
+        return petanque_tex.sdf(C.texture_size, dish_shapes(kind))
+    end)
+end
+
+-- Dirt decal i (1..dsh_dirt_count()): assets.dirt[i], else a placeholder:
+-- stains, smears & crumbs spread over the whole square (clipped to each
+-- dish's shape where it's used)
+function dsh_dirt_count ()
+    local n = #(C.assets.dirt or {})
+    return n > 0 and n or C.dirt_variants
+end
+-- The decal of the dish with this id (dishes take them in turn)
+function dsh_dirt_variant (id)
+    return (id - 1) % dsh_dirt_count() + 1
+end
+function dsh_tex.dirt (i)
+    return cached("dirt:" .. i, function ()
+        local tex = asset((C.assets.dirt or {})[i])
+        if (tex ~= nil) then return tex end
+        local rand = rng(i * 7 + 3)
+        local stains = { 0x8a5a2b, 0xb5651d, 0x6b4a2f, 0xc98b3a, 0x7a3b22 }
+        local s = {}
+        for k = 1, 16 do
+            local x, y = rand(-0.75, 0.75), rand(-0.75, 0.75)
+            local color = stains[math.floor(rand(1, #stains + 0.999))]
+            if (rand(0, 1) < 0.35)
+            then
+                -- Smear
+                local b = rand(0, 2 * math.pi)
+                local l = rand(0.1, 0.25)
+                table.insert(s, { shape = "segment", x1 = x, y1 = y, x2 = x + math.cos(b) * l,
+                    y2 = y + math.sin(b) * l, r = rand(0.03, 0.07), color = color, alpha = rand(0.5, 0.8) })
+            else
+                table.insert(s, { shape = "circle", x = x, y = y, r = rand(0.04, 0.13),
+                    color = color, alpha = rand(0.55, 0.85) })
             end
-            -- Crumbs
-            for i = 1, T.stains * 2 do
-                local a = rand(0, 2 * math.pi)
-                local d = rand(0, T.radius * 0.8)
-                table.insert(s, { shape = "circle", x = math.cos(a) * d, y = math.sin(a) * d,
-                    r = rand(0.012, 0.025), color = 0x5a3a1e, alpha = 0.9 })
-            end
+        end
+        -- Crumbs
+        for k = 1, 36 do
+            table.insert(s, { shape = "circle", x = rand(-0.85, 0.85), y = rand(-0.85, 0.85),
+                r = rand(0.012, 0.025), color = 0x5a3a1e, alpha = 0.9 })
+        end
+        -- A greasy film over it all, light
+        table.insert(s, 1, { shape = "box", x = 0, y = 0, hw = 1, hh = 1, color = 0xb08a50, alpha = 0.12 })
+        return petanque_tex.sdf(C.texture_size, s)
+    end)
+end
+
+-- Wet film: assets.wet, else a placeholder: a cool see-through film, beads
+-- of water & glints over the whole square (clipped to the dish)
+function dsh_tex.wet_film ()
+    return cached("wet_film", function ()
+        local tex = asset(C.assets.wet)
+        if (tex ~= nil) then return tex end
+        local s = { { shape = "box", x = 0, y = 0, hw = 1, hh = 1, color = 0x9fd3ea, alpha = 0.28 } }
+        local rand = rng(300)
+        for k = 1, 46 do
+            local x, y = rand(-0.9, 0.9), rand(-0.9, 0.9)
+            local br = rand(0.012, 0.03)
+            table.insert(s, { shape = "circle", x = x, y = y, r = br, color = 0x7fb8d4, alpha = 0.7 })
+            table.insert(s, { shape = "circle", x = x - br * 0.3, y = y - br * 0.3, r = br * 0.4, color = 0xffffff })
+        end
+        for k = 1, 8 do
+            local x, y = rand(-0.7, 0.7), rand(-0.7, 0.7)
+            table.insert(s, { shape = "segment", x1 = x, y1 = y, x2 = x + 0.25, y2 = y - 0.2,
+                r = 0.02, color = 0xffffff, alpha = 0.75 })
         end
         return petanque_tex.sdf(C.texture_size, s)
     end)
+end
+
+-- A layer's look over a dish, clipped to its shape (the HUD's icons):
+-- "dirt" (variant: its decal) or "wet". A Painter showing it all, its
+-- texture updated by dsh_tex_update (the art may still be loading).
+local overlays = {}
+function dsh_tex.overlay (kind, layer, variant)
+    return cached(string.format("overlay:%s:%s:%d", kind, layer, variant or 0), function ()
+        local target = layer == "dirt" and dsh_tex.dirt(variant or 1) or dsh_tex.wet_film()
+        local p = Painter.new(target, dsh_tex.brush("scrub"), C.texture_size, vec3.new(1, 1, 1), 1, 1)
+        p.hidden_alpha = 0
+        p.ink_opacity = 0
+        p.revealed = true
+        p:setMask(dsh_tex.dish_art(kind))
+        table.insert(overlays, p)
+        return p.texture
+    end)
+end
+function dsh_tex_update ()
+    for _, p in ipairs(overlays) do p:update(0) end
 end
 
 -- Blob of foam (a particle, see foam.lua): a cluster of bubbles, white
@@ -197,10 +233,9 @@ end
 -- cursor). The arm is a limb (see dsh_limb_new) from SPONGE_WRIST (texture's
 -- -1..1, y down), toward the bottom right; mirrored for a left hand.
 dsh_tex.SPONGE_WRIST = { 0.38, 0.42 }
-function dsh_tex.hand_sponge (hand)
-    hand = hand or "right"
-    return cached("hand_sponge:" .. hand, function ()
-        local tex = hand_asset("hand_sponge", hand)
+function dsh_tex.hand_sponge ()
+    return cached("hand_sponge", function ()
+        local tex = asset(C.assets.hand_sponge)
         if (tex ~= nil) then return tex end
         local skin, skin_dark = 0xf1c3a0, 0xd9a27f
         local wx, wy = dsh_tex.SPONGE_WRIST[1], dsh_tex.SPONGE_WRIST[2]
@@ -221,7 +256,7 @@ function dsh_tex.hand_sponge (hand)
             { shape = "segment", x1 = 0.36, y1 = 0.12, x2 = 0.5, y2 = -0.12, r = 0.07, color = skin_dark },
             { shape = "segment", x1 = 0.36, y1 = 0.12, x2 = 0.48, y2 = -0.1, r = 0.06, color = skin },
         }
-        return petanque_tex.sdf(256, hand == "left" and mirror(s) or s)
+        return petanque_tex.sdf(256, s)
     end)
 end
 
@@ -262,44 +297,16 @@ function dsh_tex.rinse_tub ()
     end)
 end
 
--- Wet dish (revealed where the water hits, see dish.lua's wet layer): the
--- clean dish, a cool water film, beads of water & glints
-function dsh_tex.wet (kind)
-    return cached("wet:" .. kind, function ()
-        local tex = asset((C.assets.dish[kind] or {}).wet)
-        if (tex ~= nil) then return tex end
-        local r = C.dish_types[kind].radius
-        local s = dish_shapes(kind)
-        table.insert(s, { shape = "circle", x = 0, y = 0, r = r, color = 0x9fd3ea, alpha = 0.22 })
-        local rand = rng(300 + #kind)
-        for i = 1, 26 do
-            local a = rand(0, 2 * math.pi)
-            local d = math.sqrt(rand(0, 1)) * (r - 0.06)
-            local br = rand(0.012, 0.03)
-            local x, y = math.cos(a) * d, math.sin(a) * d
-            table.insert(s, { shape = "circle", x = x, y = y, r = br, color = 0x7fb8d4, alpha = 0.6 })
-            table.insert(s, { shape = "circle", x = x - br * 0.3, y = y - br * 0.3, r = br * 0.4, color = 0xffffff })
-        end
-        -- Glints along the rim
-        table.insert(s, { shape = "segment", x1 = -r * 0.62, y1 = -r * 0.55, x2 = -r * 0.25, y2 = -r * 0.8,
-            r = 0.025, color = 0xffffff, alpha = 0.85 })
-        table.insert(s, { shape = "segment", x1 = r * 0.5, y1 = r * 0.6, x2 = r * 0.7, y2 = r * 0.35,
-            r = 0.018, color = 0xffffff, alpha = 0.7 })
-        return petanque_tex.sdf(C.texture_size, s)
-    end)
-end
-
 -- Hand holding a spray gun, seen from above. Texture's -1..1, y down: the
 -- nozzle's tip at HOSE_TIP (the stream starts there), the arm a limb from
 -- HOSE_WRIST, the hose one from HOSE_GRIP (see dsh_limb_new), both toward
--- the bottom right; mirrored for a left hand.
+-- the bottom right. A left hand: drawn mirrored.
 dsh_tex.HOSE_TIP = { -0.86, -0.08 }
 dsh_tex.HOSE_WRIST = { 0.42, 0.12 }
 dsh_tex.HOSE_GRIP = { 0.3, 0.62 }
-function dsh_tex.hose (hand)
-    hand = hand or "right"
-    return cached("hose:" .. hand, function ()
-        local tex = hand_asset("hose", hand)
+function dsh_tex.hose ()
+    return cached("hose", function ()
+        local tex = asset(C.assets.hose)
         if (tex ~= nil) then return tex end
         local skin = 0xf1c3a0
         local tx, ty = dsh_tex.HOSE_TIP[1], dsh_tex.HOSE_TIP[2]
@@ -320,7 +327,66 @@ function dsh_tex.hose (hand)
             { shape = "segment", x1 = 0.16, y1 = 0.26, x2 = 0.08, y2 = 0.42, r = 0.055, color = skin },
             { shape = "segment", x1 = 0.24, y1 = 0.28, x2 = 0.2, y2 = 0.44, r = 0.05, color = skin },
         }
-        return petanque_tex.sdf(256, hand == "left" and mirror(s) or s)
+        return petanque_tex.sdf(256, s)
+    end)
+end
+
+-- Chibi of a character (the role bar, see chibi.lua): big head, hair &
+-- shirt in its colors (config.characters[i].hair, .shirt). state: "awake"
+-- or "sleep" (eyes closed, mouth a little "o"). Art: assets.chibi[i] =
+-- { awake =, sleep = }.
+function dsh_tex.chibi (i, state)
+    return cached("chibi:" .. i .. ":" .. state, function ()
+        local tex = asset(((C.assets.chibi or {})[i] or {})[state])
+        if (tex ~= nil) then return tex end
+        local ch = C.characters[i] or {}
+        local hair, shirt, skin = ch.hair or 0x5a3a24, ch.shirt or C.colors.sleeve, C.colors.skin
+        local ink = 0x3a2a2a
+        local s = {
+            -- Body & arms
+            { shape = "box", x = 0, y = 0.68, hw = 0.4, hh = 0.3, radius = 0.18, color = shirt },
+            { shape = "circle", x = -0.4, y = 0.72, r = 0.1, color = skin },
+            { shape = "circle", x = 0.4, y = 0.72, r = 0.1, color = skin },
+            -- Hair behind, face, bangs
+            { shape = "circle", x = 0, y = -0.2, r = 0.62, color = hair },
+            { shape = "circle", x = 0, y = -0.08, r = 0.5, color = skin },
+            { shape = "triangle", x1 = -0.55, y1 = -0.45, x2 = 0.1, y2 = -0.62, x3 = -0.3, y3 = -0.12, color = hair },
+            { shape = "triangle", x1 = -0.1, y1 = -0.62, x2 = 0.55, y2 = -0.45, x3 = 0.25, y3 = -0.15, color = hair },
+            { shape = "triangle", x1 = -0.2, y1 = -0.6, x2 = 0.25, y2 = -0.6, x3 = 0.02, y3 = -0.25, color = hair },
+            -- Cheeks
+            { shape = "circle", x = -0.3, y = 0.1, r = 0.08, color = 0xf08a8a, alpha = 0.55 },
+            { shape = "circle", x = 0.3, y = 0.1, r = 0.08, color = 0xf08a8a, alpha = 0.55 },
+        }
+        if (state == "sleep")
+        then
+            -- Closed eyes, a little round mouth
+            table.insert(s, { shape = "segment", x1 = -0.3, y1 = 0.0, x2 = -0.1, y2 = 0.02, r = 0.025, color = ink })
+            table.insert(s, { shape = "segment", x1 = 0.1, y1 = 0.02, x2 = 0.3, y2 = 0.0, r = 0.025, color = ink })
+            table.insert(s, { shape = "circle", x = 0, y = 0.22, r = 0.045, color = ink })
+        else
+            -- Big eyes with a glint, a smile
+            for _, x in ipairs({ -0.2, 0.2 }) do
+                table.insert(s, { shape = "circle", x = x, y = 0.0, r = 0.09, color = ink })
+                table.insert(s, { shape = "circle", x = x - 0.03, y = -0.03, r = 0.03, color = 0xffffff })
+            end
+            table.insert(s, { shape = "segment", x1 = -0.07, y1 = 0.2, x2 = 0, y2 = 0.24, r = 0.022, color = ink })
+            table.insert(s, { shape = "segment", x1 = 0, y1 = 0.24, x2 = 0.07, y2 = 0.2, r = 0.022, color = ink })
+        end
+        return petanque_tex.sdf(256, s)
+    end)
+end
+
+-- The player's marker over its chibi: a triangle pointing down
+function dsh_tex.marker ()
+    return cached("marker", function ()
+        local art = asset((C.assets.misc or {}).marker)
+        if (art ~= nil) then return art end
+        return petanque_tex.sdf(64, {
+            { shape = "triangle", x1 = -0.8, y1 = -0.6, x2 = 0.8, y2 = -0.6, x3 = 0, y3 = 0.7,
+                radius = 0.08, color = 0x2b2b33 },
+            { shape = "triangle", x1 = -0.6, y1 = -0.48, x2 = 0.6, y2 = -0.48, x3 = 0, y3 = 0.5,
+                radius = 0.05, color = 0xf2c94c },
+        })
     end)
 end
 
@@ -359,12 +425,11 @@ function dsh_tex.splash_ring ()
 end
 
 -- Hand holding a towel, seen from above, the towel's middle at the center
--- (the cursor). The arm is a limb from TOWEL_WRIST, mirrored for a left hand.
+-- (the cursor). The arm is a limb from TOWEL_WRIST. A left hand: mirrored.
 dsh_tex.TOWEL_WRIST = { 0.4, 0.46 }
-function dsh_tex.hand_towel (hand)
-    hand = hand or "right"
-    return cached("hand_towel:" .. hand, function ()
-        local tex = hand_asset("hand_towel", hand)
+function dsh_tex.hand_towel ()
+    return cached("hand_towel", function ()
+        local tex = asset(C.assets.hand_towel)
         if (tex ~= nil) then return tex end
         local skin = C.colors.skin
         local wx, wy = dsh_tex.TOWEL_WRIST[1], dsh_tex.TOWEL_WRIST[2]
@@ -385,7 +450,7 @@ function dsh_tex.hand_towel (hand)
             { shape = "segment", x1 = 0.26, y1 = -0.04, x2 = 0.2, y2 = -0.3, r = 0.055, color = skin },
             { shape = "segment", x1 = 0.32, y1 = 0.12, x2 = 0.46, y2 = -0.08, r = 0.06, color = skin },
         }
-        return petanque_tex.sdf(256, hand == "left" and mirror(s) or s)
+        return petanque_tex.sdf(256, s)
     end)
 end
 
@@ -466,17 +531,12 @@ function dsh_export_assets (flip)
     local dir = root .. "/resources/assets/dishes/"
     local list = {}
     local function add (name, tex) table.insert(list, { name = name, tex = tex }) end
-    for _, hand in ipairs({ "right", "left" }) do
-        local sfx = hand == "left" and "_left" or ""
-        add("hand_sponge" .. sfx, dsh_tex.hand_sponge(hand))
-        add("hose" .. sfx, dsh_tex.hose(hand))
-        add("hand_towel" .. sfx, dsh_tex.hand_towel(hand))
-    end
-    for _, kind in ipairs({ "plate", "bowl", "glass" }) do
-        add(kind .. "_dirty", dsh_tex.dish(kind, true, 10))
-        add(kind .. "_clean", dsh_tex.dish(kind, false))
-        add(kind .. "_wet", dsh_tex.wet(kind))
-    end
+    add("hand_sponge", dsh_tex.hand_sponge())
+    add("hose", dsh_tex.hose())
+    add("hand_towel", dsh_tex.hand_towel())
+    for kind in pairs(C.dish_types) do add(kind, dsh_tex.dish_art(kind)) end
+    for i = 1, dsh_dirt_count() do add("dirt_" .. i, dsh_tex.dirt(i)) end
+    add("wet", dsh_tex.wet_film())
     for i = 1, C.foam.variants do add("foam_" .. i, dsh_tex.foam_blob(i)) end
     for _, b in ipairs({ "scrub", "spray", "towel" }) do add("brush_" .. b, dsh_tex.brush(b)) end
     add("sink", dsh_tex.sink())
@@ -485,6 +545,11 @@ function dsh_export_assets (flip)
     add("drop", dsh_tex.drop())
     add("splash_ring", dsh_tex.splash_ring())
     add("glint", dsh_tex.glint())
+    add("marker", dsh_tex.marker())
+    for i = 1, #C.characters do
+        add("chibi_" .. i, dsh_tex.chibi(i, "awake"))
+        add("chibi_" .. i .. "_sleep", dsh_tex.chibi(i, "sleep"))
+    end
     local n = 0
     for _, e in ipairs(list) do
         local path = dir .. e.name .. ".png"

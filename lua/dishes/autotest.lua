@@ -56,9 +56,15 @@ local function sweep (S, v_from, v_to, speed, row_step, width)
     local v = v_from
     while (v <= v_to + 1e-6)
     do
-        local dv = v - 0.5
-        local half = math.sqrt(math.max(r * r - dv * dv, 0)) * (width or 0.95)
-        local a, b = 0.5 - half, 0.5 + half
+        -- (the row's extent inside the dish's shape, widened by width)
+        local lo, hi = nil, nil
+        for k = 0, 64 do
+            local u = k / 64
+            if (dsh_dish_inside(d, u, v)) then lo = lo or u hi = u end
+        end
+        lo, hi = lo or 0.5, hi or 0.5
+        local mid, half = (lo + hi) / 2, (hi - lo) / 2 * (width or 0.95) / 0.95
+        local a, b = mid - half, mid + half
         if (row % 2 == 1) then a, b = b, a end
         table.insert(pts, { a, v })
         table.insert(pts, { b, v })
@@ -148,7 +154,7 @@ function tests.m1 ()
     check(dsh_wash.phase == "enter" or dsh_wash.phase == "work", "a dish enters the sink at start")
     check(wait_until(function () return dsh_wash.phase == "work" end, 3), "the dish settles in the sink")
     local d = dsh_wash.dish
-    log("dish 1: %s, %d cells", d.kind, d.layers.clean.grid.valid)
+    log("dish 1: %s, %d cells", d.kind, d.grids.clean.valid)
     shot("m1_dirty")
 
     -- Held outside the dish (the sink's corner): nothing
@@ -182,6 +188,7 @@ function tests.m1 ()
     -- The rest
     scrub(0.5, 0.5 + d.radius_uv, 2.5, 0.07)
     check(d.state == "scrubbed", "the dish is scrubbed")
+    check(d.layers.dirt.cleared and not d.layers.dirt.painter.revealed, "the dirt the sponge missed is cleared before the rinse")
     check(dsh_wash.phase == "done" or dsh_wash.phase == "leave", "the scrubbed dish leaves")
     log("dish 1 clean coverage %.2f, %d foam particles", dsh_dish_coverage(d, "clean"), #d.foam)
     check(#d.foam <= C.foam.max, "foam particles capped per dish")
@@ -397,7 +404,8 @@ function tests.m4 ()
     local n = C.dish_count
     local key = string.format("dishes_best_%dp_%d", dsh_mode, n)
     game.vars[key] = nil
-    local function status () coroutine.yield() return dsh_status.value or "" end
+    -- (the step's %: the player's panel label; the time: the status)
+    local function status () coroutine.yield() return dsh_player.label.value or "" end
 
     check(wait_until(function () return dsh_wash.phase == "work" end, 3), "dish 1 in the sink")
     wait(C.hud.fly_time + 0.1)
@@ -443,7 +451,8 @@ function tests.m4 ()
     local t_end = dsh_round.time
     wait(0.5)
     check(dsh_round.finished and dsh_round.time == t_end, "the timer stopped")
-    local st = status()
+    coroutine.yield()
+    local st = dsh_status.value or ""
     log("end: %s", st)
     check(st:find("Terminé") ~= nil, "the end shows the results")
     check(game.vars[key] == math.floor(t_end * 10 + 0.5), "the best time is kept")
@@ -593,6 +602,115 @@ function tests.export ()
     local n = dsh_export_assets(dishes_export_flip)
     log("exported %d textures", n)
     check(n > 0, "textures exported")
+    log("done")
+end
+
+-- M6: the role bar (run in 2 or 3 player mode). A chibi per character
+-- under its panel, a marker over the player's; idle characters fall asleep;
+-- dragging the player's chibi doesn't scrub; dropped elsewhere nothing
+-- changes; dropped on another chibi, the two swap stations: owners, hands &
+-- sleeves follow, the panels slide to the stations' order, each one goes to
+-- its new station; then the round, the player at its new stations.
+function tests.m6 ()
+    check(dsh_split, "split screen (run with dishes_mode = 2 or 3)")
+    if (not dsh_split) then log("done") return end
+    local ww, wh = window:getDimensions()
+    local function to_window (x, y) return x + ww / 2, wh / 2 - y end
+    check(#dsh_chibi.list == #dsh_actors, "a chibi per character")
+    wait(0.3)
+    local mine = dsh_chibi_of(dsh_player)
+    local P = dsh_player.panel
+    check(math.abs(mine.x - (-ww / 2 + P.x0 + P.w / 2)) < 2, "the player's chibi under its panel")
+    check(dsh_chibi.marker.translation.y > mine.y and math.abs(dsh_chibi.marker.translation.x - mine.x) < 1,
+        "the marker over the player's chibi")
+
+    -- Idle helpers fall asleep, the player (a dish in the sink) stays awake
+    check(wait_until(function () return dsh_wash.phase == "work" end, 3), "dish 1 in the sink")
+    wait(C.chibi.sleep_after + 0.3)
+    local helper = dsh_actors[#dsh_actors]
+    check(dsh_chibi_of(helper).state == "sleep", "an idle helper's chibi is asleep")
+    check(mine.state == "awake", "the player's (a dish to wash) is awake")
+    shot("m6_sleeping")
+
+    -- Dragging over the dish: no scrubbing; dropped on nothing: no change
+    local cov = dsh_wash_coverage()
+    local cx, cy = to_window(mine.x, mine.y)
+    dsh_input_override = { cx = cx, cy = cy, held = true }
+    wait(0.1)
+    local d = dsh_wash.dish
+    local dx, dy = dsh_world_to_window(d.x, d.y)
+    dsh_input_override = { cx = dx, cy = dy, held = true }
+    wait(0.3)
+    check(dsh_wash_coverage() == cov, "dragging a chibi over the dish doesn't scrub")
+    check(dsh_chibi.drag ~= nil, "the chibi follows the pointer")
+    shot("m6_dragging")
+    dsh_input_override = { cx = dx, cy = dy, held = false }
+    wait(0.4)
+    check(dsh_player.roles[1] == C.modes[dsh_mode].roles[1][1], "dropped on nothing: no swap")
+    check(math.abs(mine.x - (-ww / 2 + P.x0 + P.w / 2)) < 3, "it goes back under its panel")
+
+    -- Dropped on the last helper: swap
+    local old_mine, old_helper = dsh_player.roles, helper.roles
+    cx, cy = to_window(mine.x, mine.y)
+    dsh_input_override = { cx = cx, cy = cy, held = true }
+    wait(0.1)
+    local hc = dsh_chibi_of(helper)
+    local hx, hy = to_window(hc.x, hc.y)
+    dsh_input_override = { cx = hx, cy = hy, held = true }
+    wait(0.25)
+    dsh_input_override = { cx = hx, cy = hy, held = false }
+    coroutine.yield()
+    coroutine.yield()
+    check(dsh_player.roles == old_helper and helper.roles == old_mine, "dropped on a helper: their stations swap")
+    local ok = true
+    for _, r in ipairs(dsh_player.roles) do if (dsh_owner[r] ~= dsh_player) then ok = false end end
+    for _, r in ipairs(helper.roles) do if (dsh_owner[r] ~= helper) then ok = false end end
+    check(ok, "the stations' owners follow")
+    check(dsh_wash.hand_side == dsh_owner.wash.hand and dsh_wash.shirt == dsh_owner.wash.shirt
+        and dsh_dry.hand_side == dsh_owner.dry.hand and dsh_dry.shirt == dsh_owner.dry.shirt,
+        "the hands & sleeves follow their owners")
+    wait(C.chibi.swap_time * 0.4)
+    shot("m6_swapping")
+    check(wait_until(function () return dsh_actor_settled(dsh_player) and dsh_view.station == dsh_player.roles[1] end, 4),
+        "the player goes to its new station")
+    wait(C.chibi.swap_time * 2)
+    local ordered = true
+    local step_of = { wash = 1, rinse = 2, dry = 3 }
+    for _, a in ipairs(dsh_actors) do
+        for _, b in ipairs(dsh_actors) do
+            if (step_of[a.roles[1]] < step_of[b.roles[1]] and a.panel.x0 >= b.panel.x0) then ordered = false end
+        end
+    end
+    check(ordered, "the panels slid back into the stations' order")
+    check(math.abs(dsh_chibi_of(dsh_player).x - (-ww / 2 + dsh_player.panel.x0 + dsh_player.panel.w / 2)) < 3,
+        "the player's chibi follows its panel")
+    shot("m6_swapped")
+    log("player now: %s", table.concat(dsh_player.roles, ", "))
+
+    -- The round, the player at its own (new) stations
+    release()
+    local t = elapsed + C.dish_count * 60
+    while (not dsh_round_over() and elapsed < t)
+    do
+        local mine_st = {}
+        for _, r in ipairs(dsh_player.roles) do mine_st[r] = true end
+        if (mine_st.wash and at("wash") and dsh_wash.phase == "work")
+        then
+            local dd = dsh_wash.dish
+            scrub(0.5 - dd.radius_uv, 0.5 + dd.radius_uv, 6, 0.06)
+        elseif (mine_st.rinse and at("rinse") and dsh_rinse.phase == "work")
+        then
+            rinse_all(6)
+        elseif (mine_st.dry and at("dry") and dsh_dry.phase == "work")
+        then
+            wipe_all(6)
+        else
+            coroutine.yield()
+        end
+    end
+    check(dsh_round_over(), "the round is over after the swap")
+    wait(0.5)
+    shot("m6_end")
     log("done")
 end
 

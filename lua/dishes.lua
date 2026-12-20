@@ -117,6 +117,9 @@ then
     -- progress piles (hud.lua)
     dsh_require("flow")
     dsh_require("hud")
+    -- Role bar (split screen): chibis to swap the characters' stations
+    dsh_require("chibi")
+    dsh_chibi_init()
 
     -- Who owns which station (the mode's roles), their hands
     dsh_actors_assign()
@@ -151,16 +154,20 @@ then
     -- Characters go where their work is; each station gets its owner's
     -- cursor once there (the player's mouse, a helper's AI)
     dsh_actors_update(dt, ww, wh)
+    -- (the role bar holds the pointer while a chibi is picked up)
+    local bar = dsh_chibi_update(dt, ww, wh)
     local function cursor_for (station)
         local a = dsh_owner[station]
         if (a == nil or a.view.station ~= station or not dsh_actor_settled(a)) then return nil end
         if (a.ai) then return dsh_ai_cursor(a, dt) end
+        if (bar) then return nil end
         return dsh_player_cursor()
     end
     dsh_wash_update(dt, cursor_for("wash"))
     dsh_rinse_update(dt, cursor_for("rinse"))
     dsh_dry_update(dt, cursor_for("dry"))
     dsh_splash_update(dt)
+    dsh_tex_update()
     dsh_round_update(dt)
     dsh_hud_update(dt, ww, wh)
 
@@ -193,15 +200,13 @@ then
         then
             status = status .. string.format("    -    Record : %s", dsh_format_time(R.best))
         end
-    elseif (dsh_split)
-    then
-        status = dsh_format_time(R.time)
     else
-        status = string.format("%s    -    %s", step(at), dsh_format_time(R.time))
+        -- The score: the time until every dish is put away, centered
+        status = dsh_format_time(R.time)
     end
+    -- Each panel's step (who's who: the chibis & the player's marker)
     for _, a in ipairs(dsh_actors) do
-        local who = a.ai and (a.name .. " (IA)") or a.name
-        dsh_actors_label(a, string.format("%s  -  %s", who, step(a.view.station)))
+        dsh_actors_label(a, dsh_round_over() and "" or step(a.view.station))
     end
     if (status ~= dsh_status.value)
     then
@@ -209,6 +214,7 @@ then
         dsh_status.area.string = status
     end
     local hint = dsh_hints[at] or ""
+    if (dsh_split) then hint = hint .. "    -    Glisser un perso sur un autre : échanger les postes" end
     if (dsh_round_over())
     then
         hint = "R : rejouer    -    1 / 2 / 3 : mode    -    Échap : menu"
@@ -220,7 +226,13 @@ then
         dsh_hint.area.string = hint
     end
     dsh_status.plane.translation = vec3.new(0, wh / 2 - dsh_status.h / 2 - 16, 0)
-    dsh_hint.plane.translation = vec3.new(0, -wh / 2 + dsh_hint.h / 2 + 24, 0)
+    -- (split screen: at the top, the bottom is the role bar's)
+    if (dsh_split)
+    then
+        dsh_hint.plane.translation = vec3.new(0, wh / 2 - 140, 0)
+    else
+        dsh_hint.plane.translation = vec3.new(0, -wh / 2 + dsh_hint.h / 2 + 24, 0)
+    end
 
     dsh_actors_render()
 

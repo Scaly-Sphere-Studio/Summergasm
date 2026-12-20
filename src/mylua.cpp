@@ -629,6 +629,7 @@ static std::map<std::string, LuaCommandHelp> const lua_commands_help{
     // Dev
     { "screenshot",         { "",                       "Save the next frame in screenshots/ (like F10)" } },
     { "texture_save_png",   { "texture, path, [flip]",  "Write the texture as a PNG (generated ones too), folders created. flip: upside down" } },
+    { "texture_alpha_grid", { "texture, n, [threshold]", "Its shape as n x n cells (rows from the top): { [j * n + i + 1] = mean alpha > threshold }, nil while loading" } },
     { "quit",               { "",                       "Close the game" } },
 };
 
@@ -1341,6 +1342,42 @@ bool setup_lua()
         stbi_flip_vertically_on_write(flip.value_or(false) ? 1 : 0);
         return stbi_write_png(path.c_str(), w, h, 4, px.data(), w * 4) != 0;
     };
+    // texture_alpha_grid(texture, n, [threshold = 0.05]): its shape as n x n
+    // cells (rows from the top), { [j * n + i + 1] = cell's mean alpha >
+    // threshold }; nil while it isn't loaded
+    lua["texture_alpha_grid"] = [](GL::Texture* t, int n, sol::optional<float> threshold,
+        sol::this_state state) -> sol::object {
+        sol::state_view lua(state);
+        if (!t || !g->window || n <= 0)
+            return sol::make_object(lua, sol::lua_nil);
+        GL::Context const context = g->window->setContext();
+        int w = 0, h = 0;
+        t->getCurrentDimensions(w, h);
+        if (w <= 0 || h <= 0)
+            return sol::make_object(lua, sol::lua_nil);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, t->getBasicTextureID());
+        GLint layers = 1;
+        glGetTexLevelParameteriv(GL_TEXTURE_2D_ARRAY, 0, GL_TEXTURE_DEPTH, &layers);
+        std::vector<unsigned char> px(static_cast<size_t>(w) * h * 4 * std::max(layers, 1));
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glGetTexImage(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+        float const thr = threshold.value_or(0.05f);
+        sol::table out = lua.create_table(n * n, 0);
+        for (int j = 0; j < n; ++j) {
+            int const y0 = j * h / n, y1 = std::max(y0 + 1, (j + 1) * h / n);
+            for (int i = 0; i < n; ++i) {
+                int const x0 = i * w / n, x1 = std::max(x0 + 1, (i + 1) * w / n);
+                double sum = 0.0;
+                for (int y = y0; y < y1; ++y)
+                    for (int x = x0; x < x1; ++x)
+                        sum += px[(static_cast<size_t>(y) * w + x) * 4 + 3];
+                double const mean = sum / (255.0 * (x1 - x0) * (y1 - y0));
+                out[j * n + i + 1] = mean > thr;
+            }
+        }
+        return sol::make_object(lua, out);
+    };
     // Dev helpers
     lua["screenshot"] = []() { if (g->window) g->window->saveScreenshot(); };
     lua["quit"] = []() { if (g->window) glfwSetWindowShouldClose(g->window->getGLFWwindow(), GLFW_TRUE); };
@@ -1689,6 +1726,14 @@ bool setup_lua()
     painter["hidden_alpha"] = sol::property(&Painter::getHiddenAlpha, &Painter::setHiddenAlpha);
     // Ink of the strokes over the revealed part: 1 (default) shown, 0 only the target
     painter["ink_opacity"] = sol::property(&Painter::getInkOpacity, &Painter::setInkOpacity);
+    // setMask([texture]): silhouette clipping strokes & result (alpha over a
+    // small threshold), nil: none
+    painter["setMask"] = [](Painter& p, GL::Texture* t) { p.setMask(t ? GL::Texture::get(t) : nullptr); };
+    // Pen state: the stamps pushed from now on erase (with the erase brush)
+    painter["stamp_erase"] = sol::property(&Painter::getStampErase, &Painter::setStampErase);
+    painter["setEraseBrush"] = [](Painter& p, GL::Texture* t) { p.setEraseBrush(t ? GL::Texture::get(t) : nullptr); };
+    // Starts fully revealed: the strokes can only erase it
+    painter["revealed"] = sol::property(&Painter::getRevealed, &Painter::setRevealed);
     // Plane's translation & scaling
     painter["setSurface"] = &Painter::setSurface;
     // Plane's rotation (degrees), none by default

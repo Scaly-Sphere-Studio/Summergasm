@@ -27,11 +27,12 @@ dishes_config = {
     -- AI helpers' skill (see ai.lua): speed (world units/s), reaction
     -- before starting a dish (s), new target at least every retarget (s),
     -- scrubbing wiggle (world units, rad/s)
+    -- hair & shirt: their chibi's colors, the shirt their sleeve's too
     characters = {
-        { name = "Toi", hand = "right" },
-        { name = "Aide 1", hand = "left",
+        { name = "Toi", hand = "right", hair = 0x5a3a24, shirt = 0x4f7cc2 },
+        { name = "Aide 1", hand = "left", hair = 0xd9a441, shirt = 0x5fae6e,
             ai = { speed = 650, reaction = 0.6, retarget = 0.45, wiggle = 30, wiggle_freq = 16 } },
-        { name = "Aide 2", hand = "right",
+        { name = "Aide 2", hand = "right", hair = 0x2f2f3a, shirt = 0xd0574b,
             ai = { speed = 560, reaction = 0.8, retarget = 0.5, wiggle = 36, wiggle_freq = 13 } },
     },
     ai_default = { speed = 600, reaction = 0.7, retarget = 0.5, wiggle = 30, wiggle_freq = 15 },
@@ -58,34 +59,47 @@ dishes_config = {
         -- Brush stamps of the painters, per layer: their dark part, on white
         brushes = {},   -- brushes.scrub = "dishes/brush_scrub.png"
         foam_blobs = {},    -- foam_blobs[variant] = "dishes/foam_1.png"
-        -- Hands (right), & their left versions (else the placeholder)
+        -- Hands (right ones: a left hand is drawn mirrored)
         hand_sponge = nil,
-        hand_sponge_left = nil,
         hose = nil,
-        hose_left = nil,
         hand_towel = nil,
-        hand_towel_left = nil,
-        dish = {},      -- dish[kind] = { dirty =, clean =, wet = }
-        -- sink, rinse_tub, cloth, drop, splash_ring, glint
+        -- Dirt decals (a dish takes one, in turn: stains on transparent,
+        -- clipped to its shape), the wet film (see-through, the same)
+        dirt = {},      -- dirt = { "dishes/dirt_1.png", "dishes/dirt_2.png" }
+        wet = nil,      -- wet = "dishes/wet.png"
+        -- sink, rinse_tub, cloth, drop, splash_ring, glint, marker
         misc = {},
+        chibi = {},     -- chibi[i] = { awake =, sleep = }
     },
 
-    -- Every dish is drawn on a square plane this big, its silhouette a disc
-    -- of radius (share of the half-size) per kind
+    -- Kinds of dishes: one texture each (art, in resources/assets/: any
+    -- shape, its alpha the silhouette; see-through for a glass), the dirt &
+    -- the wet film added over it by the game. size: its square plane (world
+    -- units, default dish_size). No art: a placeholder (plate, bowl, glass;
+    -- radius: their disc, share of the half size). A new kind:
+    --     fork = { art = "dishes/fork.png", size = 380 },
+    -- then add it to dish_cycle.
     dish_size = 460,
-    -- Pixels of the dish textures & painters (square)
+    -- Pixels of the painted layers (square)
     texture_size = 512,
     dish_types = {
-        plate = { radius = 0.96, stains = 9 },
-        bowl  = { radius = 0.80, stains = 7 },
-        glass = { radius = 0.58, stains = 4 },
+        plate = { art = nil, radius = 0.96 },
+        bowl  = { art = nil, radius = 0.80 },
+        glass = { art = nil, radius = 0.58 },
     },
+    -- Placeholder dirt decals (when assets.dirt is empty)
+    dirt_variants = 3,
 
     -- Coverage: each dish keeps a grid of cells inside its silhouette, marked
     -- by the strokes (the same ones the painters draw). A layer is done when
     -- this share of the cells is covered.
     coverage = {
         cells = 24,
+        -- A cell is in the shape where the art's mean alpha is over this
+        -- (low: see-through dishes count), & shrink: its 4 neighbors too
+        -- (the brushes' soft edges cover it)
+        alpha = 0.05,
+        shrink = true,
     },
 
     -- Station 1: hand & sponge. Scrubbing wipes the dirt off (the clean
@@ -241,6 +255,19 @@ dishes_config = {
         queue_bubbles = 4,
         glint_every = 2.2,
         drip_every = 1.6,
+    },
+
+    -- Role bar (split screen, see chibi.lua): a chibi under each panel, its
+    -- size & bottom (pixels); dropped on another, the two swap stations.
+    -- Asleep after sleep_after seconds with nothing to do. Panels slide
+    -- to their new place in swap_time seconds.
+    chibi = {
+        size = 120,
+        bottom = 18,
+        lift = 1.15,
+        sleep_after = 0.8,
+        swap_time = 0.5,
+        marker_size = 34,
     },
 
     -- Camera sliding from one station to the next (1 player), seconds
