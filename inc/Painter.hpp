@@ -37,6 +37,16 @@ public:
     inline glm::vec3 getColor() const noexcept { return _color; };
     // Night tint of the hidden part (0-1 per channel)
     void setNightTint(glm::vec3 tint) noexcept { _night = tint; };
+    // Opacity of the hidden part (0-1): 1 shows it under the night tint
+    // (default), 0 makes it transparent, only the painted part showing (a
+    // layer painted over what's under the plane, e.g. foam on a dish)
+    void setHiddenAlpha(float alpha) noexcept { _hidden_alpha = std::clamp(alpha, 0.f, 1.f); };
+    inline float getHiddenAlpha() const noexcept { return _hidden_alpha; };
+    // How much the strokes' ink shows over the revealed target (0-1): 1
+    // (default) the colored strokes, 0 only the target where painted (the
+    // strokes just reveal it, e.g. a layer of foam)
+    void setInkOpacity(float opacity) noexcept { _ink_opacity = std::clamp(opacity, 0.f, 1.f); };
+    inline float getInkOpacity() const noexcept { return _ink_opacity; };
 
     // Size of a stamp, in uv (fraction of the target's width)
     void setRadius(float radius) noexcept { _radius = radius; };
@@ -107,6 +117,8 @@ private:
 
     glm::vec3 _color;
     glm::vec3 _night{ 0.09f, 0.11f, 0.2f };
+    float _hidden_alpha{ 1.f };
+    float _ink_opacity{ 1.f };
     float _lifetime;
     float _floor;
     float _radius{ 0.06f };

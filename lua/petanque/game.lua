@@ -82,13 +82,31 @@ local function setup_mene ()
     if (ptq_assign_powerups ~= nil) then ptq_assign_powerups(G) end
     sim:pickUp(cochonnet.id)
     cochonnet.fade = 1
-    -- Terrain of the mène
-    if (C.terrain_per_mene == "random")
+    -- Terrain: the same all match, the court turned at each new
+    -- mène (the players switch ends)
+    if (G.mene == 1)
     then
-        local i = math.random(1, #C.terrain_presets)
-        ptq_apply_preset(i, math.random(1, 1000000))
-        ptq_preset_index = i
+        -- Fixed terrain (default_preset), back to its starting side
+        ptq_apply_preset(C.default_preset, 1)
+        if (grass ~= nil) then grass:clearTrail() end
+    else
+        if (C.terrain_swap_sides)
+        then
+            terrain:turn()
+            if (grass ~= nil) then grass:turnTrail() end
+        end
+        if (C.terrain_reset_marks)
+        then
+            terrain:resetHeight()
+            if (grass ~= nil) then grass:clearTrail() end
+        else
+            -- The impacts smudged (see rake.lua)
+            ptq_rake_smudge()
+        end
     end
+    -- The circle drawn at a new spot, the ground scuffed under it (the
+    -- last mène's patch gone, see circle.lua)
+    ptq_circle_new_mene()
     G.coch_team = G.starting_team
     G.coch_tries = 0
     G.coch_dead = false
@@ -196,7 +214,12 @@ local function refresh_buttons ()
     local list
     if (G.state == "aim" and G.thrower ~= nil and human(G.thrower.team))
     then
-        list = { { id = "measure", label = "Contester / mesurer (T)", enabled = ptq_contest_situation(G) ~= nil } }
+        list = { { id = "measure", label = "Contester / mesurer (T)", enabled = ptq_contest_situation(G) ~= nil },
+            { id = "coch_view", label = ptq_view.manual and "Vue terrain (V)" or "Vue cochonnet (V)" } }
+        if (surface ~= nil)
+        then
+            table.insert(list, { id = "relief", label = ptq_relief_shown() and "Masquer le relief (E)" or "Lire le terrain (E)" })
+        end
     elseif (G.state == "count" and G.count ~= nil and any_human() and ptq_view_open() and not G.count.finishing)
     then
         local c = G.count
@@ -256,7 +279,29 @@ function ptq_game_input (ww, wh)
             ptq_roster_select(G, rteam, rplayer, rpart)
         end
     end
-    if (G.state ~= "aim" or not human(G.thrower.team) or ptq_throw.aiming) then return end
+    local my_turn = G.state == "aim" and human(G.thrower.team)
+    if (not my_turn) then ptq_view_close_manual() end
+    -- Relief view (E, also while dragging a throw or throwing the cochonnet)
+    if (ptq_relief_allowed() and window:keyIsPressed(GL.KEY_E)) then ptq_relief_toggle() end
+    if (not my_turn or ptq_throw.aiming) then return end
+    -- Cochonnet view (V / button): opens over the court, a click anywhere closes it.
+    -- No aiming while it's open (the click doesn't aim).
+    local btn = window:clickIsPressed(GL.LEFT_CLICK) and ptq_button_under_cursor(ww, wh) or nil
+    if (window:keyIsPressed(GL.KEY_V) or btn == "coch_view"
+        or (ptq_view.manual and btn == nil and window:clickIsPressed(GL.LEFT_CLICK)))
+    then
+        ptq_view_toggle()
+        ptq_throw.click_armed = false
+        return
+    end
+    if (ptq_view.manual) then ptq_throw.click_armed = false end
+    if (btn == "relief")
+    then
+        -- (the click doesn't aim)
+        ptq_relief_toggle()
+        ptq_throw.click_armed = false
+        return
+    end
     local team = G.thrower.team
     local players = G.teams[team].players
     local pick = nil
@@ -285,7 +330,7 @@ function ptq_game_input (ww, wh)
     then
         G.thrower.player = pick
         G.selected[team] = pick
-        G.ball.owner = pick
+        ptq_set_ball_owner(G.ball, pick)
         if (ptq_on_thrower_changed ~= nil) then ptq_on_thrower_changed(G) end
     end
     if (window:keyIsPressed(GL.KEY_T)) then ask_measure() end
@@ -315,6 +360,58 @@ local function count_award (c, b)
     for _, e in ipairs(ptq_ranking(G, true)) do if (e.team == c.leader) then left = true end end
     if (not left) then c.finishing = true end
     return true
+end
+
+-- Both picks agree on the team of ball (see ptq_count_claim): its team's
+-- boules ranked before it score at once, nobody contests them. Then ball
+-- itself: it scores, unless the other team's nearest boule is within reach
+-- of disputing it. Then that team (the AI: the player made the claim)
+-- contests when it can & it's worth it, else measures with the cord when its
+-- boule looks nearer, else accepts. After a measure the claim
+-- is settled by the truth (c.reclaim).
+-- conceded: the other team picked ball itself, nothing to dispute.
+local function count_claim (c, ball, conceded)
+    c.reclaim = nil
+    local claim = ptq_count_claim(G, ball)
+    for _, e in ipairs(claim.run) do
+        count_award(c, e.ball)
+        if (c.finishing) then return end
+    end
+    local r = claim.rival
+    if (conceded or r == nil)
+    then
+        count_award(c, ball)
+        return
+    end
+    if (claim.rival_wins)
+    then
+        log("count: ball %d measured behind ball %d", ball.id, r.ball.id)
+        count_award(c, r.ball)
+        return
+    end
+    if (not claim.in_range)
+    then
+        count_award(c, ball)
+        return
+    end
+    local p, kind = ptq_pick_contest_chance(G, r.team, r.ball, ball)
+    local can_contest = p ~= nil and ptq_team_has_perk(G, r.team, "charisme")
+    log("count: ball %d within reach of ball %d (gap %.1f cm%s), contest %s", ball.id, r.ball.id,
+        (r.dist - claim.mine.dist) * 100, claim.ahead and ", looks nearer" or "",
+        can_contest and string.format("%.0f%% %s", p * 100, kind) or "impossible")
+    -- (the player made the claim: the other team, disputing it, is the AI)
+    -- (it goes by what it sees: the true order stays hidden)
+    if (can_contest and (claim.ahead or (kind ~= "longshot" and p >= C.ai.contest_min_chance)))
+    then
+        G.pick = { h = r.ball, a = ball, team = r.team }
+        enter("contest")
+    elseif (claim.ahead)
+    then
+        c.reclaim = ball
+        start_cord(ball, r.ball, "count")
+    else
+        count_award(c, ball)
+    end
 end
 
 -- Every frame. thrown: the ball the player just threw (throw controller)
@@ -358,7 +455,7 @@ function ptq_game_update (dt, thrown, ww, wh)
             if (human(team))
             then
                 ptq_throw_ready(cochonnet)
-                ptq_prompt(string.format("Lancez le cochonnet : entre %.1f et %.1f m du cercle", R.cochonnet_min, R.cochonnet_max))
+                ptq_prompt(string.format("Lancez le cochonnet : entre %.1f et %.1f m du cercle  -  E : lire le terrain", R.cochonnet_min, R.cochonnet_max))
             else
                 G.ai_t = ptq_lerp(C.ai.think_min, C.ai.think_max, ptq_rng())
                 ptq_prompt(G.teams[team].name .. " lance le cochonnet")
@@ -470,7 +567,7 @@ function ptq_game_update (dt, thrown, ww, wh)
                     G.ball.power = key
                 end
                 G.thrower.player = d.player or 1
-                G.ball.owner = G.thrower.player
+                ptq_set_ball_owner(G.ball, G.thrower.player)
                 local p = G.teams[team].players[G.thrower.player]
                 p.boules_left = p.boules_left - 1
                 G.last_team = team
@@ -565,84 +662,98 @@ function ptq_game_update (dt, thrown, ww, wh)
     elseif (st == "ruler")
     then
         -- The count's measure, by the player: a black ruler laid over the court
-        -- from the cochonnet's center, following the cursor. Clicking a boule
-        -- of the pair locks the ruler on it (snapped to its near edge); lock
-        -- both and the true order of the pair is known for good. Right click
-        -- cancels. The distance shown is the gap between the surfaces.
+        -- from the cochonnet's center, following the cursor. Clicking any
+        -- boule on the court locks a ruler on it (snapped to its near edge):
+        -- the true order of every pair of measured boules is known for good.
+        -- The disputed pair (c.a, c.b) measured: its verdict is announced.
+        -- Right click / Enter: back to the count. The distance shown is the
+        -- gap between the surfaces.
         local c = G.ruler
+        local lines = ptq_ruler_lines or 2
+        local function hide_rulers ()
+            for k = 1, lines do ptq_show_ruler(k, 0, 0, nil, nil) end
+        end
         if (first)
         then
             c.cx, c.cy = sim:getBall(cochonnet.id)
-            c.todo = { c.a, c.b }
             c.locked = {}
             c.done_at = nil
             ptq_banner("Mesure", 1.0)
-            log("ruler: player measures ball %d against ball %d", c.a.id, c.b.id)
+            log("ruler: player measures (ball %d against ball %d disputed)", c.a.id, c.b.id)
         end
-        local function ruler_text (i, len, b)
+        local function ruler_text (len, b)
             local gap = math.max(0, len - cochonnet.r) * 100
-            return ptq_colored(string.format("%.1f cm", gap), C.colors.team_hud[b.team])
+            return ptq_colored(string.format("%.1f cm", gap), b and C.colors.team_hud[b.team] or 0xffffff)
         end
+        -- Boules that can be measured: on the court, not counted yet, not locked
+        local todo = {}
+        for _, e in ipairs(ptq_ranking(G, true)) do
+            local done = false
+            for _, l in ipairs(c.locked) do if (l.ball == e.ball) then done = true end end
+            if (not done) then todo[#todo + 1] = e.ball end
+        end
+        -- Rulers: the last locked ones (the cursor's line is the last)
         local parts = {}
-        for i, l in ipairs(c.locked) do
-            ptq_show_ruler(i, c.cx, c.cy, l.ang, l.len)
-            parts[#parts + 1] = ruler_text(i, l.len, l.ball)
+        local first_shown = math.max(1, #c.locked - (lines - 2))
+        for i = first_shown, #c.locked do
+            local l = c.locked[i]
+            ptq_show_ruler(i - first_shown + 1, c.cx, c.cy, l.ang, l.len)
         end
-        if (c.done_at == nil)
+        for i = #c.locked - first_shown + 2, lines do ptq_show_ruler(i, 0, 0, nil, nil) end
+        -- Texts: every measured boule, nearest first
+        local sorted = {}
+        for _, l in ipairs(c.locked) do sorted[#sorted + 1] = l end
+        table.sort(sorted, function (x, y) return x.len < y.len end)
+        for _, l in ipairs(sorted) do parts[#parts + 1] = ruler_text(l.len, l.ball) end
+        ptq_prompt("Déplacez la règle, clic sur une boule pour la mesurer  -  clic droit / Entrée : terminer")
+        if (window:clickIsPressed(GL.RIGHT_CLICK) or window:keyIsPressed(GL.KEY_ENTER))
         then
-            local i = #c.locked + 1
-            ptq_prompt(string.format("Déplacez la règle, clic sur une boule pour la mesurer (%d/2)  -  clic droit : annuler", i))
-            if (window:clickIsPressed(GL.RIGHT_CLICK))
+            hide_rulers()
+            ptq_measure_text(nil)
+            ptq_prompt(nil)
+            G.count.resume = true
+            enter("count")
+            return
+        end
+        local hover = ptq_ball_at_cursor(todo)
+        local ang, len
+        if (hover ~= nil)
+        then
+            local bx, by = sim:getBall(hover.id)
+            ang = math.deg(math.atan(by - c.cy, bx - c.cx))
+            len = math.sqrt((bx - c.cx) ^ 2 + (by - c.cy) ^ 2) - hover.r
+        else
+            local mx, my = ptq_cursor_court()
+            if (mx ~= nil)
             then
-                for k = 1, 2 do ptq_show_ruler(k, 0, 0, nil, nil) end
-                ptq_measure_text(nil)
-                ptq_prompt(nil)
-                G.count.resume = true
-                enter("count")
-                return
+                ang = math.deg(math.atan(my - c.cy, mx - c.cx))
+                len = math.min(1.5, math.sqrt((mx - c.cx) ^ 2 + (my - c.cy) ^ 2))
             end
-            local hover = ptq_ball_at_cursor(c.todo)
-            local ang, len
-            if (hover ~= nil)
+        end
+        if (ang ~= nil)
+        then
+            ptq_show_ruler(math.min(lines, #c.locked - first_shown + 2), c.cx, c.cy, ang, len)
+            parts[#parts + 1] = "->  " .. ruler_text(len, hover)
+            if (hover ~= nil and window:clickIsPressed(GL.LEFT_CLICK) and not first)
             then
-                local bx, by = sim:getBall(hover.id)
-                ang = math.deg(math.atan(by - c.cy, bx - c.cx))
-                len = math.sqrt((bx - c.cx) ^ 2 + (by - c.cy) ^ 2) - hover.r
-            else
-                local mx, my = ptq_cursor_court()
-                if (mx ~= nil)
-                then
-                    ang = math.deg(math.atan(my - c.cy, mx - c.cx))
-                    len = math.min(1.5, math.sqrt((mx - c.cx) ^ 2 + (my - c.cy) ^ 2))
+                -- Known now: its order against every boule measured before
+                for _, l in ipairs(c.locked) do ptq_reveal_pair(G, l.ball, hover) end
+                table.insert(c.locked, { ang = ang, len = len, ball = hover })
+                log("ruler: ball %d at %.1f cm", hover.id, math.max(0, len - cochonnet.r) * 100)
+                -- The disputed pair: the verdict
+                local la, lb
+                for _, l in ipairs(c.locked) do
+                    if (l.ball == c.a) then la = l end
+                    if (l.ball == c.b) then lb = l end
                 end
-            end
-            if (ang ~= nil)
-            then
-                ptq_show_ruler(i, c.cx, c.cy, ang, len)
-                parts[#parts + 1] = ruler_text(i, len, hover or { team = c.todo[1].team })
-                if (hover ~= nil and window:clickIsPressed(GL.LEFT_CLICK) and not first)
+                if (la ~= nil and lb ~= nil and (hover == c.a or hover == c.b))
                 then
-                    table.insert(c.locked, { ang = ang, len = len, ball = hover })
-                    for k, b in ipairs(c.todo) do if (b == hover) then table.remove(c.todo, k) break end end
-                    if (#c.locked == 2)
-                    then
-                        c.done_at = G.timer
-                        local nearer = c.locked[1].len <= c.locked[2].len and c.locked[1].ball or c.locked[2].ball
-                        ptq_reveal_pair(G, c.a, c.b)
-                        ptq_prompt(nil)
-                        ptq_banner(G.teams[nearer.team].name .. " est plus proche !", 1.6)
-                    end
+                    local nearer = la.len <= lb.len and la.ball or lb.ball
+                    ptq_banner(G.teams[nearer.team].name .. " est plus proche !", 1.6)
                 end
             end
         end
         ptq_measure_text(table.concat(parts, "     "))
-        if (c.done_at ~= nil and G.timer > c.done_at + (R.ruler_end or 1.8))
-        then
-            for k = 1, 2 do ptq_show_ruler(k, 0, 0, nil, nil) end
-            ptq_measure_text(nil)
-            G.count.resume = true
-            enter("count")
-        end
 
     elseif (st == "count")
     then
@@ -665,6 +776,17 @@ function ptq_game_update (dt, thrown, ww, wh)
             else
                 c.resume = false
                 c.mode, c.pick, c.ai_pick = "pick", nil, nil
+                -- Back from a measure of a claimed boule: the truth settles it
+                if (c.reclaim ~= nil and not c.finishing)
+                then
+                    local ball = c.reclaim
+                    c.reclaim = nil
+                    if (sim:phase(ball.id) ~= "dead" and not ball.counted)
+                    then
+                        count_claim(c, ball, false)
+                        if (G.state ~= "count") then return end
+                    end
+                end
             end
         end
         -- Counted boules fade out
@@ -725,17 +847,24 @@ function ptq_game_update (dt, thrown, ww, wh)
             then
                 local pk = { h = hover, a = c.ai_pick.ball, bluffed = c.ai_pick.bluffed, team = human_team }
                 c.ai_pick = nil
-                if (pk.a == pk.h)
+                if (c.leader ~= nil and pk.h.team ~= c.leader and pk.a.team ~= c.leader)
                 then
-                    -- Agreed: it counts without measuring
+                    -- Both picks belong to the team that isn't scoring: both
+                    -- end the count, nothing to contest
                     ptq_show_ai_ring(nil)
                     count_award(c, pk.h)
-                elseif (c.leader ~= nil and pk.h.team ~= c.leader and pk.a.team ~= c.leader)
+                elseif (pk.a.team == pk.h.team)
                 then
-                    -- Different boules, but both belong to the team that isn't
-                    -- scoring: both end the count, nothing to contest
+                    -- Agreed on the team (the same boule, or two of its
+                    -- boules): the player's pick & its team's boules before
+                    -- it score, a contest only if the other team's nearest
+                    -- is within reach of it
                     ptq_show_ai_ring(nil)
-                    count_award(c, pk.h)
+                    ptq_show_rings(nil)
+                    -- (the player picked a boule of the AI's: conceded; the AI
+                    -- picked the player's very boule: agreed)
+                    count_claim(c, pk.h, pk.h.team ~= human_team or pk.a == pk.h)
+                    if (G.state ~= "count") then return end
                 else
                     c.pick = pk
                     c.p, c.kind = ptq_pick_contest_chance(G, human_team, pk.h, pk.a)

@@ -60,6 +60,12 @@ namespace Petanque {
         bool landed{ false };
         // Distance rolled since the last trail mark
         float trail_acc{ 0.f };
+        // Dent of its last landing (x, y, depth), stamped once the ball has
+        // rolled out of it (or stopped in it): a ball isn't trapped in its
+        // own crater, as the prediction (which digs nothing) has it.
+        // crater_r 0: none pending
+        glm::vec3 crater{ 0.f };
+        float crater_r{ 0.f };
     };
 
     struct Event {
@@ -82,6 +88,16 @@ namespace Petanque {
         float cochonnet_mass{ 0.015f };
         // Ball against ball
         float ball_restitution{ 0.8f };
+        // The cochonnet (wood) against a boule: softer than steel on steel
+        float cochonnet_restitution{ 0.8f };
+        // Rolling friction of the cochonnet, times the ground's (a light
+        // wooden ball loses its speed faster on rough ground)
+        float cochonnet_roll_friction{ 1.f };
+        // A ball landing on the cochonnet on the ground: share of the hit's
+        // vertical part turned into a push (the rest goes into the ground)
+        float cochonnet_pinch{ 1.f };
+        // Fastest a hit sends the cochonnet (m/s, horizontal; 0: no limit)
+        float cochonnet_max_speed{ 0.f };
         // Under this speed (m/s) a rolling ball stops (if the slope lets it)
         float stop_speed{ 0.025f };
         // Under this vertical speed a landing ball stops bouncing
@@ -107,6 +123,8 @@ namespace Petanque {
         glm::vec2 stop{ 0.f };
         bool landed{ false };
         bool out{ false };
+        // (ghostThrow) touched another ball: the path ends there
+        bool contact{ false };
     };
 
     class PetanqueSim {
@@ -156,6 +174,17 @@ namespace Petanque {
         // else until it first lands. A point every point_dt seconds.
         Prediction predict(glm::vec3 origin, float angle, float speed, float loft, float spin,
             BallMods const& mods, BallKind kind, bool full, float point_dt = 1.f / 30.f) const;
+        // Trajectory of ball id thrown now, as step() would run it: among
+        // the other balls as they lie, the ground's random kicks drawn from
+        // the sim's current RNG state, the terrain marked as it goes (its
+        // own dents & trail, paint). Run on copies, all put back after: the
+        // sim & the terrain are left as they were. Exact as long as nothing
+        // moves nor draws from the RNG before the real throw (and no
+        // steering). mods: replace the ball's (as setMods right after the
+        // throw). full: until it stops (or dies), else until it first lands.
+        // Ends at its first contact with another ball (contact).
+        Prediction ghostThrow(int id, glm::vec3 origin, float angle, float speed, float loft, float spin,
+            BallMods const& mods, bool full, float point_dt = 1.f / 30.f);
         // Speed for a throw to stop (full) / land at target_dist meters
         // from origin (horizontal), by bisection on predict
         float solveSpeed(glm::vec3 origin, float angle, float loft, float target_dist,
@@ -185,6 +214,8 @@ namespace Petanque {
         void _collide(std::vector<Event>* events);
         // Dies if it touches a border: true if it did
         bool _checkBorders(Ball& ball, std::vector<Event>* events);
+        // Stamps ball's pending dent if it left it (or force)
+        void _flushCrater(Ball& ball, bool force);
         GroundSample _ground(Ball const& ball) const;
         Ball const* _cochonnet() const;
         float _random();

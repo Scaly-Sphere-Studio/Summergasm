@@ -53,11 +53,16 @@ namespace Petanque {
 
     void PetanqueSim::removeBall(int id)
     {
+        // (its pending dent, shown already: kept)
+        if (Ball* b = getBall(id))
+            _flushCrater(*b, true);
         std::erase_if(_balls, [id](Ball const& b) { return b.id == id; });
     }
 
     void PetanqueSim::clearBalls()
     {
+        for (Ball& b : _balls)
+            _flushCrater(b, true);
         _balls.clear();
         _events.clear();
         _acc = 0.f;
@@ -211,8 +216,26 @@ namespace Petanque {
         return true;
     }
 
+    void PetanqueSim::_flushCrater(Ball& b, bool force)
+    {
+        if (b.crater_r <= 0.f)
+            return;
+        float const d = glm::length(glm::vec2(b.p) - glm::vec2(b.crater));
+        if (!force && d < b.crater_r)
+            return;
+        // Shown since the landing: now felt too
+        _terrain->stampCrater(b.crater.x, b.crater.y, b.crater_r, -b.crater.z, 0.22f, true);
+        _terrain->stampCrater(b.crater.x, b.crater.y, b.crater_r, b.crater.z, 0.22f);
+        b.crater_r = 0.f;
+        // Stopped in it: sinks into it
+        if (b.phase == Phase::Rest)
+            b.p.z = _terrain->height(b.p.x, b.p.y) + b.r;
+    }
+
     void PetanqueSim::_integrate(Ball& b, float h, bool noisy, bool write, std::vector<Event>* events)
     {
+        if (write)
+            _flushCrater(b, !moving(b.phase));
         if (!moving(b.phase))
             return;
         float const g = params.gravity;
@@ -250,9 +273,20 @@ namespace Petanque {
             bool const first = !b.landed;
             b.landed = true;
             if (write) {
-                float const depth = s0.props.softness * energy * params.crater_scale * b.mods.crater;
-                if (depth > 1e-4f)
-                    _terrain->stampCrater(b.p.x, b.p.y, b.r * 1.4f, std::min(depth, b.r * 0.35f), 0.22f);
+                // Dent: deeper on softer ground & for steeper landings (a
+                // plombée digs more than a demi-portée of the same energy),
+                // easing into a cap (half the radius) instead of clipping
+                float const steep_in = vz / std::max(glm::length(b.v), 1e-4f);
+                float const raw = s0.props.softness * energy * steep_in * params.crater_scale * b.mods.crater;
+                float const cap = b.r * 0.5f;
+                float const depth = cap * (1.f - std::exp(-raw / cap));
+                if (depth > 1e-4f) {
+                    _flushCrater(b, true);
+                    b.crater = glm::vec3(b.p.x, b.p.y, depth);
+                    b.crater_r = b.r * 1.4f;
+                    // Seen at once (felt once the ball is out of it, see _flushCrater)
+                    _terrain->stampCrater(b.crater.x, b.crater.y, b.crater_r, depth, 0.22f, true);
+                }
                 if (first && b.mods.paint_material >= 0 && b.mods.paint_radius > 0.f)
                     _terrain->paintCircle(b.mods.paint_material, b.p.x, b.p.y, b.mods.paint_radius, 1.f, 0.5f);
             }
@@ -265,11 +299,12 @@ namespace Petanque {
                     events->push_back({ "stop", b.id, -1, b.p, 0.f });
                 return;
             }
-            // Steep landings (plombée) lose more of their horizontal speed
+            // Steep landings (plombée) lose more of their horizontal speed,
+            // grazing ones (a roulette's hops) almost none of it
             float const speed_in = std::max(glm::length(b.v), 1e-4f);
             float const steep = vz / speed_in;
             float const keep = std::pow(1.f - std::clamp(s0.props.absorb * b.mods.absorb, 0.f, 1.f),
-                1.f + 4.f * steep * steep);
+                steep * (1.5f + 4.f * steep));
             b.v.x *= keep;
             b.v.y *= keep;
             float const up = vz * std::clamp(s0.props.restitution * b.mods.restitution, 0.f, 0.95f);
@@ -285,7 +320,9 @@ namespace Petanque {
         // Rolling
         GroundSample const s0 = _ground(b);
         glm::vec2 vxy(b.v);
-        float const mu = std::max(s0.props.roll_friction * b.mods.roll_friction + s0.disturb * s0.props.disturb_gain, 0.f);
+        float const kind_friction = b.kind == BallKind::Cochonnet ? params.cochonnet_roll_friction : 1.f;
+        float const mu = std::max(s0.props.roll_friction * b.mods.roll_friction * kind_friction
+            + s0.disturb * s0.props.disturb_gain, 0.f);
         float const drag = std::max(s0.props.drag * b.mods.drag, 0.f);
         glm::vec2 const slope = -g * rolling_slope * s0.gradient;
         glm::vec2 accel = slope;
@@ -326,7 +363,8 @@ namespace Petanque {
         }
         b.p.x += vxy.x * h;
         b.p.y += vxy.y * h;
-        b.p.z = _terrain->height(b.p.x, b.p.y) + b.r;
+        // (seen sitting in the fresh dents; the slopes felt are height()'s)
+        b.p.z = _terrain->displayHeight(b.p.x, b.p.y) + b.r;
         b.v = glm::vec3(vxy, 0.f);
         if (write && params.trail_disturb > 0.f) {
             b.trail_acc += new_speed * h;
@@ -345,7 +383,7 @@ namespace Petanque {
             b.v = glm::vec3(0.f);
             b.phase = Phase::Rest;
             // Sinks in soft ground
-            if (write && drag > 1.f)
+            if (write && drag > 0.5f)
                 _terrain->stampCrater(b.p.x, b.p.y, b.r * 1.1f, 0.002f * drag, 0.25f);
             if (events)
                 events->push_back({ "stop", b.id, -1, b.p, 0.f });
@@ -372,16 +410,37 @@ namespace Petanque {
                 if (dist >= min_dist || dist < 1e-6f)
                     continue;
                 glm::vec3 const n = delta / dist;
+                bool const coch_pair = a.kind == BallKind::Cochonnet || b.kind == BallKind::Cochonnet;
+                // A ball coming down on the cochonnet lying on the ground:
+                // the ground takes (most of) the vertical part of the push
+                glm::vec3 nr = n;
+                Ball const* low = a.kind == BallKind::Cochonnet ? &a : b.kind == BallKind::Cochonnet ? &b : nullptr;
+                if (low && !grounded && low->phase != Phase::Flight) {
+                    glm::vec3 const m(n.x, n.y, n.z * std::clamp(params.cochonnet_pinch, 0.f, 1.f));
+                    if (glm::length(m) > 1e-4f)
+                        nr = glm::normalize(m);
+                }
                 float const ma = a.m * std::max(a.mods.mass, 0.01f), mb = b.m * std::max(b.mods.mass, 0.01f);
                 float const overlap = min_dist - dist;
                 a.p -= n * overlap * mb / (ma + mb);
                 b.p += n * overlap * ma / (ma + mb);
-                float const vrel = glm::dot(b.v - a.v, n);
+                float const vrel = glm::dot(b.v - a.v, nr);
                 if (vrel >= 0.f)
                     continue;
-                float const impulse = -(1.f + params.ball_restitution) * vrel / (1.f / ma + 1.f / mb);
-                a.v -= n * impulse / ma;
-                b.v += n * impulse / mb;
+                float const e = coch_pair ? params.cochonnet_restitution : params.ball_restitution;
+                float const impulse = -(1.f + e) * vrel / (1.f / ma + 1.f / mb);
+                a.v -= nr * impulse / ma;
+                b.v += nr * impulse / mb;
+                if (low && params.cochonnet_max_speed > 0.f) {
+                    Ball& c = low == &a ? a : b;
+                    glm::vec2 const vh(c.v);
+                    float const sp = glm::length(vh);
+                    if (sp > params.cochonnet_max_speed) {
+                        glm::vec2 const capped = vh * (params.cochonnet_max_speed / sp);
+                        c.v.x = capped.x;
+                        c.v.y = capped.y;
+                    }
+                }
                 for (Ball* ball : { &a, &b }) {
                     if (ball->phase == Phase::Rest)
                         ball->phase = Phase::Rolling;
@@ -478,6 +537,85 @@ namespace Petanque {
             pred.points.push_back(b.p);
         pred.out = b.phase == Phase::Dead;
         pred.stop = glm::vec2(b.p);
+        return pred;
+    }
+
+    Prediction PetanqueSim::ghostThrow(int id, glm::vec3 origin, float angle, float speed, float loft, float spin,
+        BallMods const& mods, bool full, float point_dt)
+    {
+        auto const it = std::find_if(_balls.begin(), _balls.end(), [id](Ball const& b) { return b.id == id; });
+        if (it == _balls.end())
+            return predict(origin, angle, speed, loft, spin, mods, BallKind::Boule, full, point_dt);
+        size_t const k = static_cast<size_t>(it - _balls.begin());
+
+        // Saved: put back once done
+        std::vector<Ball> const saved_balls = _balls;
+        uint32_t const saved_rng = _rng;
+        TerrainMap::Snapshot const saved_ground = _terrain->snapshot();
+
+        // The throw, as throwBall then setMods
+        launch(_balls[k], *_terrain, origin, angle, speed, loft);
+        _balls[k].mods = mods;
+        _balls[k].mods.spin += spin;
+
+        // Touching another ball (as _collide sees it)
+        auto const touching = [&]() {
+            Ball const& b = _balls[k];
+            for (size_t j = 0; j < _balls.size(); ++j) {
+                Ball const& o = _balls[j];
+                if (j == k || !onCourt(o.phase))
+                    continue;
+                glm::vec3 delta = o.p - b.p;
+                if (b.phase != Phase::Flight && o.phase != Phase::Flight)
+                    delta.z = 0.f;
+                if (glm::length(delta) < b.r + o.r)
+                    return true;
+            }
+            return false;
+        };
+
+        Prediction pred;
+        float const h = 1.f / std::max(params.substep_hz, 30.f);
+        pred.points.push_back(_balls[k].p);
+        bool was_landed = _balls[k].landed;
+        if (was_landed) {
+            pred.landed = true;
+            pred.land = glm::vec2(_balls[k].p);
+        }
+        float t = 0.f, next_point = point_dt;
+        while (t < 20.f && moving(_balls[k].phase)) {
+            // One substep of step()
+            for (Ball& b : _balls)
+                _integrate(b, h, true, true, nullptr);
+            t += h;
+            Ball const& b = _balls[k];
+            if (b.landed && !was_landed) {
+                was_landed = true;
+                pred.landed = true;
+                pred.land = glm::vec2(b.p);
+                pred.points.push_back(b.p);
+                if (!full)
+                    break;
+            }
+            if (touching()) {
+                pred.contact = true;
+                break;
+            }
+            _collide(nullptr);
+            if (t >= next_point) {
+                pred.points.push_back(b.p);
+                next_point += point_dt;
+            }
+        }
+        Ball const& b = _balls[k];
+        if (pred.points.back() != b.p)
+            pred.points.push_back(b.p);
+        pred.out = b.phase == Phase::Dead;
+        pred.stop = glm::vec2(b.p);
+
+        _balls = saved_balls;
+        _rng = saved_rng;
+        _terrain->restore(saved_ground);
         return pred;
     }
 

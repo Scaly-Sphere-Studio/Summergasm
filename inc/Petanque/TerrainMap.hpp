@@ -7,6 +7,8 @@
 // Ground of the pétanque court, authoritative on the CPU (the physics reads
 // it every substep, see PetanqueSim): a grid of cells over the court, each
 // with a mix of materials, a height and a disturbance (dug up, trampled).
+// The height is the court's relief (elevation: lasting hills & hollows, see
+// addElevationNoise) plus the marks of the throws (craters, which heal).
 // Its look is composed on the CPU too, into a texture uploaded when it
 // changed (update()), drawn on the court's ground plane.
 //
@@ -44,6 +46,41 @@ namespace Petanque {
         float grain{ 0.5f };
     };
 
+    // Scuffed ground (e.g. trodden by the players around the throwing
+    // circle): a patch over the materials, seen only (the balls don't feel
+    // it), with no clear outline: its edge frays with a noise, holes &
+    // blotches inside, streaks dragged by the feet. Only the texture: the
+    // cells (materials, heights) & the grass blades are untouched. One at a
+    // time, moved or cleared at will (court coordinates: not turned with the
+    // court).
+    struct Scuff {
+        glm::vec2 center{ 1.f, 0.f };
+        // Mean radius (meters)
+        float radius{ 0.42f };
+        // Share of the radius the edge wanders in & out
+        float fray{ 0.35f };
+        // Share of the (frayed) radius fading out
+        float feather{ 0.45f };
+        // Opacity at its densest (0-1)
+        float strength{ 0.85f };
+        // Holes & blotches inside (0: even)
+        float patchiness{ 0.55f };
+        // Streaks: strength (0: none), across the streaks per meter, &
+        // direction (radians, 0: along x, the throwing line)
+        float scratches{ 0.6f };
+        float scratch_scale{ 28.f };
+        float angle{ 0.f };
+        // Look: grain between color_a & color_b (sRGB 0-1), unless a texture
+        // is set (setScuffTexture)
+        glm::vec3 color_a{ 0.66f, 0.55f, 0.43f };
+        glm::vec3 color_b{ 0.47f, 0.37f, 0.27f };
+        // Shape of the noises (a new one: another patch)
+        uint32_t seed{ 1 };
+        // Fully scuffed within this radius (meters, e.g. the throwing
+        // circle's inside), whatever the noises
+        float core_radius{ 0.3f };
+    };
+
     // Material properties blended at a point, with the ground's state there
     struct GroundSample {
         Material props;
@@ -61,6 +98,7 @@ namespace Petanque {
         // cells_x * cells_y cells over size_x * size_y meters, the texture
         // display_scale texels per cell
         static Shared create(int cells_x, int cells_y, float size_x, float size_y, int display_scale);
+        ~TerrainMap();
 
         TerrainMap(TerrainMap const&) = delete;
         TerrainMap& operator=(TerrainMap const&) = delete;
@@ -69,6 +107,9 @@ namespace Petanque {
         inline int getCellsY() const noexcept { return _cells_y; };
         inline float getSizeX() const noexcept { return _size_x; };
         inline float getSizeY() const noexcept { return _size_y; };
+        // Bumped by every change of the materials' layout (fill, paint*,
+        // turn): what's drawn from it (e.g. GrassField) rebuilds then
+        inline uint32_t getRevision() const noexcept { return _revision; };
 
         // Material table (id: MaterialId). Changing one recomposes the look.
         Material const& getMaterial(int id) const;
@@ -76,7 +117,10 @@ namespace Petanque {
 
         // Queries, bilinear between the cells' centers (clamped to the court)
         GroundSample sample(float x, float y) const;
+        // Ground height: elevation + marks
         float height(float x, float y) const;
+        // The relief alone (no marks)
+        float elevation(float x, float y) const;
         // Slope (dh/dx, dh/dy)
         glm::vec2 gradient(float x, float y) const;
         // Weights of the 4 materials (sum 1)
@@ -97,15 +141,68 @@ namespace Petanque {
         // Patches of a material where a value noise (scale: patches per
         // meter) is over threshold (0-1), soft edges
         void paintNoise(int id, float threshold, float scale, uint32_t seed);
+        // Materials read from an image (scaled over the whole court, its top
+        // row the far side, +y): each pixel is the material whose color
+        // (colors, sRGB 0-1, by MaterialId) is nearest, the edges then
+        // softened over blur cells. false (nothing painted) while the
+        // image's pixels aren't loaded yet: try again next frame.
+        bool paintImage(SSS::GL::Texture::Shared const& image,
+            std::array<glm::vec3, MaterialCount> const& colors, int blur);
         // Dent of depth (meters) & radius, with a raised rim (share of the
-        // depth), the ground disturbed around it
-        void stampCrater(float x, float y, float radius, float depth, float rim);
+        // depth), the ground disturbed around it. display_only: only seen
+        // (the look & the heights texture), not felt by the balls: a fresh
+        // dent shown as the ball lands, while the ball is still in it (see
+        // PetanqueSim's craters). Stamped again with -depth to take it back.
+        void stampCrater(float x, float y, float radius, float depth, float rim, bool display_only = false);
+        // The ground as seen: height() plus the display-only dents
+        float displayHeight(float x, float y) const;
         // Disturbance added in a disc (fading out to its edge)
         void disturb(float x, float y, float radius, float amount);
-        // Heights back to flat, disturbance cleared
+        // The court turned 180 degrees (players switching ends): materials,
+        // heights & disturbance
+        void turn();
+        // Marks (craters) back to flat, disturbance cleared: the elevation stays
         void resetHeight();
-        // Disturbance & heights heal toward rest at rate (per second)
+        // Smudges the band x0-x1 (court meters, the whole width): marks &
+        // disturbance blurred over radius (meters) & scaled by keep (0-1),
+        // the elevation untouched
+        void rake(float x0, float x1, float radius, float keep);
+        // Disturbance & marks heal toward rest at rate (per second): the
+        // elevation stays
         void relax(float rate, float dt);
+
+        // Elevation (the court's relief, meters), cleared by fill only
+        // Adds hills & hollows: fbm noise of octaves, the first one scale
+        // bumps per meter, each next one twice finer & roughness (0-1) as
+        // strong. Peaks reach about +- amplitude; the court's average stays.
+        void addElevationNoise(float amplitude, float scale, uint32_t seed, int octaves, float roughness);
+        // Adds a tilt: rise (meters per meter) along x & y, centered on the court
+        void addElevationTilt(float rise_x, float rise_y);
+        // Levels a disc to its center's elevation (e.g. the throwing circle),
+        // blending back to the relief over feather meters past radius
+        void flattenElevation(float x, float y, float radius, float feather);
+        // Adds the elevation of a grey image stretched over the court (its
+        // top row the far side, +y): black -amplitude, mid grey 0, white
+        // +amplitude, bilinear. false (nothing added) while the image's
+        // pixels aren't loaded yet: try again next frame.
+        bool addElevationImage(SSS::GL::Texture::Shared const& image, float amplitude);
+        void clearElevation();
+        // Lowest & highest elevation over the court
+        inline glm::vec2 getElevationRange() const noexcept { return _elevation_range; };
+
+        // The ground's state (cells, & what's pending to redraw), saved then
+        // put back: a trial run (PetanqueSim::ghostThrow) leaves no trace.
+        // Not for elevation edits nor turn() in between.
+        struct Snapshot;
+        Snapshot snapshot() const;
+        void restore(Snapshot const& snapshot);
+
+        // Heights, one texel per cell (GL_RG32F: r the height, elevation +
+        // marks, g the elevation alone), rows from the far side like the
+        // look's texture, linear filtered: sampled at uv as height() &
+        // elevation() at that point. Uploaded by update(); 0 before the
+        // first one.
+        inline GLuint getHeightTexture() const noexcept { return _height_texture; };
 
         // Look
         // Texture of the ground: GL.Plane.new(terrain.texture)
@@ -124,16 +221,38 @@ namespace Petanque {
         // court every tile meters) instead of the procedural grain. nullptr:
         // back to the grain. Read once loaded (see update()).
         void setSwatch(int id, SSS::GL::Texture::Shared texture, float tile);
+        // The scuffed patch (see Scuff): set (or moved, the old one gone),
+        // cleared
+        void setScuff(Scuff const& scuff);
+        void clearScuff();
+        inline bool hasScuff() const noexcept { return _has_scuff; };
+        inline Scuff const& getScuff() const noexcept { return _scuff; };
+        // An image for the scuff instead of its grain (its alpha thins the
+        // patch out): tile > 0 tiled every tile meters, else stretched over
+        // the patch (turned by its angle). nullptr: back to the grain.
+        void setScuffTexture(SSS::GL::Texture::Shared texture, float tile);
 
     private:
         struct Cell {
             std::array<uint8_t, MaterialCount> w{};
+            // Marks (craters), healing
             float height{ 0.f };
             float disturb{ 0.f };
+            // Relief, lasting
+            float elevation{ 0.f };
+            // Display-only dents & their disturbance (see stampCrater)
+            float fresh{ 0.f };
+            float fresh_disturb{ 0.f };
+            float total() const noexcept { return elevation + height; };
+            float shown() const noexcept { return elevation + height + fresh; };
         };
+        // The look's queries: with the display-only dents
+        glm::vec2 _displayGradient(float x, float y) const;
+        float _displayDisturbance(float x, float y) const;
         int _cells_x, _cells_y;
         float _size_x, _size_y;
         int _scale;
+        uint32_t _revision{ 0 };
         std::vector<Cell> _cells;
         std::array<Material, MaterialCount> _materials;
 
@@ -148,6 +267,13 @@ namespace Petanque {
         int _dirty_x0{ 0 }, _dirty_y0{ 0 }, _dirty_x1{ 0 }, _dirty_y1{ 0 };
         bool _upload{ false };
         float _update_ms{ 0.f };
+        // Heights texture, uploaded when a height may have changed
+        GLuint _height_texture{ 0 };
+        bool _heights_dirty{ true };
+        std::vector<glm::vec2> _heights;
+        void _uploadHeights();
+        glm::vec2 _elevation_range{ 0.f };
+        void _elevationChanged();
         void _markDirty(float x0, float y0, float x1, float y1);
         void _markAllDirty();
         void _compose(int x0, int y0, int x1, int y1);
@@ -162,6 +288,18 @@ namespace Petanque {
         // Copies the swatches' pixels once loaded, true if one just did
         bool _loadSwatches();
 
+        Scuff _scuff;
+        bool _has_scuff{ false };
+        Swatch _scuff_swatch;
+        // Half the side of the square the scuff can reach (meters)
+        float _scuffReach() const noexcept;
+        // The scuff's body at (dx, dy) from its center (0-1: the frayed
+        // disc, before its holes), its edge & distance (in radii) out
+        float _scuffBody(float dx, float dy, float& edge, float& d) const;
+        void _markScuffDirty();
+        // color with the scuff over it at (x, y) (fine & smooth: the texel's grain noises)
+        glm::vec3 _applyScuff(float x, float y, float fine, float smooth, glm::vec3 const& color) const;
+
         Cell& _cell(int i, int j) { return _cells[static_cast<size_t>(j) * _cells_x + i]; };
         Cell const& _cell(int i, int j) const { return _cells[static_cast<size_t>(j) * _cells_x + i]; };
         // Cell coordinates (continuous, cell centers at integers + 0.5) of a point
@@ -169,5 +307,12 @@ namespace Petanque {
         // Bilinear corners & weights of a point
         struct Bilinear { int i0, j0, i1, j1; float fx, fy; };
         Bilinear _bilinear(float x, float y) const;
+    };
+
+    struct TerrainMap::Snapshot {
+        std::vector<Cell> cells;
+        uint32_t revision{ 0 };
+        int dirty_x0{ 0 }, dirty_y0{ 0 }, dirty_x1{ 0 }, dirty_y1{ 0 };
+        bool heights_dirty{ false };
     };
 }

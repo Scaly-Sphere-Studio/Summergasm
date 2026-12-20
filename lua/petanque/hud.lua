@@ -78,10 +78,11 @@ ptq_cord = ptq_add(GL.Plane.new(ptq_color_texture(0xe9a23b)))
 ptq_cord.alpha = 0
 
 -- Clickable buttons at the bottom of the window: { id, label, enabled }
-local BTN_W, BTN_H, BTN_GAP = 300, 40, 16
+-- (wide enough for "Contester / mesurer (T)" on one line)
+local BTN_W, BTN_H, BTN_GAP = 340, 40, 16
 ptq_buttons = {}
 for i = 1, 3 do
-    local b = { text = make_text(BTN_W, BTN_H, 24, TR.Alignment.Center), bg = GL.Plane.new(ptq_color_texture(0x2b2622, 225)),
+    local b = { text = make_text(BTN_W, BTN_H, 21, TR.Alignment.Center), bg = GL.Plane.new(ptq_color_texture(0x2b2622, 225)),
         id = nil, enabled = true }
     b.bg.alpha = 0
     b.text.plane.alpha = 0
@@ -129,7 +130,9 @@ end
 -- The ruler (count measure): a clean black scale laid over the court from the
 -- cochonnet's center, a graduation every 5 cm, starting from a crisp
 -- (anti-aliased, distance-field) black disc.
-local RULER_LINES, RULER_TICKS = 2, 48
+-- (lines: the cursor's & the last ones locked, see the "ruler" state)
+local RULER_LINES, RULER_TICKS = 4, 48
+ptq_ruler_lines = RULER_LINES
 local RULER_STEP = 0.05
 local RULER_Z, RULER_DOT = 0.09, 0.011   -- height over the court, disc radius (m)
 local ruler_texture = ptq_color_texture(0x000000)
@@ -307,7 +310,7 @@ function ptq_show_ai_ring (b, team)
             p.alpha = 0
         else
             local x, y = sim:getBall(b.id)
-            p.translation = ptq_world(x, y, terrain:height(x, y) + 0.011)
+            p.translation = ptq_world(x, y, ptq_ground_z(x, y, b.r * 2.5) + 0.011)
             -- (a bit wider than the player's ring: both show on the same boule)
             local s = b.r * 2 * 2.5 * S
             p.scaling = vec3.new(s, s, 1)
@@ -327,7 +330,7 @@ function ptq_show_tapes (balls, alpha)
             local dx, dy = x - cx, y - cy
             local len = math.sqrt(dx * dx + dy * dy)
             local mx, my = (x + cx) / 2, (y + cy) / 2
-            tape.translation = ptq_world(mx, my, terrain:height(mx, my) + 0.008)
+            tape.translation = ptq_world(mx, my, ptq_ground_z(mx, my, len / 2) + 0.008)
             tape.rotation = vec3.new(-90, 0, math.deg(math.atan(dy, dx)))
             tape.scaling = vec3.new(math.max(len, 0.001) * S, 0.012 * S, 1)
             tape.alpha = alpha or 0.9
@@ -344,7 +347,7 @@ function ptq_show_rings (balls)
         if (b ~= nil)
         then
             local x, y = sim:getBall(b.id)
-            ring.translation = ptq_world(x, y, terrain:height(x, y) + 0.01)
+            ring.translation = ptq_world(x, y, ptq_ground_z(x, y, b.r * 1.9) + 0.01)
             local s = b.r * 2 * 1.9 * S
             ring.scaling = vec3.new(s, s, 1)
             ring.alpha = 0.6 + 0.4 * math.sin(time * 6)
@@ -376,12 +379,18 @@ end
 
 -- Red cross (SDF): dead boules, in the team lists & on the court where they
 -- touched the border
-local cross_texture = petanque_tex.sdf(64, {
-    { shape = "segment", x1 = -0.7, y1 = -0.7, x2 = 0.7, y2 = 0.7, r = 0.22, color = 0x000000, alpha = 0.6 },
-    { shape = "segment", x1 = -0.7, y1 = 0.7, x2 = 0.7, y2 = -0.7, r = 0.22, color = 0x000000, alpha = 0.6 },
-    { shape = "segment", x1 = -0.7, y1 = -0.7, x2 = 0.7, y2 = 0.7, r = 0.13, color = 0xe5483c },
-    { shape = "segment", x1 = -0.7, y1 = 0.7, x2 = 0.7, y2 = -0.7, r = 0.13, color = 0xe5483c },
-})
+-- Arms in rgb (default red)
+local function make_cross (rgb)
+    return petanque_tex.sdf(64, {
+        -- Soft dark halo, then plump round-capped arms, a light glint
+        { shape = "segment", x1 = -0.5, y1 = -0.5, x2 = 0.5, y2 = 0.5, r = 0.3, color = 0x2a0d0d, alpha = 0.35 },
+        { shape = "segment", x1 = -0.5, y1 = 0.5, x2 = 0.5, y2 = -0.5, r = 0.3, color = 0x2a0d0d, alpha = 0.35 },
+        { shape = "segment", x1 = -0.48, y1 = -0.48, x2 = 0.48, y2 = 0.48, r = 0.2, color = rgb or 0xe5483c },
+        { shape = "segment", x1 = -0.48, y1 = 0.48, x2 = 0.48, y2 = -0.48, r = 0.2, color = rgb or 0xe5483c },
+        { shape = "segment", x1 = -0.4, y1 = -0.4, x2 = -0.16, y2 = -0.16, r = 0.06, color = 0xffffff, alpha = 0.45 },
+    })
+end
+local cross_texture = make_cross()
 
 -- A boule's icon (round, in its team's color; grey once thrown)
 local function boule_icon (rgb, used)
@@ -654,7 +663,8 @@ function ptq_on_thrower_changed (G)
 end
 
 -- Crosses on the court at the border spot where a ball died, kept until the
--- next mène
+-- next mène: in the boule's team color (red: the cochonnet)
+local out_cross = { make_cross(C.colors.team_hud[1]), make_cross(C.colors.team_hud[2]) }
 local out_marks, out_marks_n = {}, 0
 for i = 1, 16 do
     local m = ptq_add(GL.Plane.new(cross_texture))
@@ -662,12 +672,14 @@ for i = 1, 16 do
     m.alpha = 0
     out_marks[i] = m
 end
-function ptq_out_mark (x, y)
+function ptq_out_mark (x, y, team)
     out_marks_n = out_marks_n % #out_marks + 1
     local m = out_marks[out_marks_n]
-    m.translation = ptq_world(x, y, math.max(0, terrain:height(x, y)) + 0.01)
-    local s = 0.4 * S
+    m.texture = out_cross[team] or cross_texture
+    m.translation = ptq_world(x, y, ptq_ground_z(x, y, C.fx.out_mark_size / 2) + 0.01)
+    local s = C.fx.out_mark_size * S
     m.scaling = vec3.new(s, s, 1)
+    m.rotation = vec3.new(-90, 0, math.random(-15, 15))
     m.alpha = 1
 end
 function ptq_out_marks_clear ()

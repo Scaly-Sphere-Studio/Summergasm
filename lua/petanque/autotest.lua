@@ -143,10 +143,10 @@ function tests.m2 ()
     end
     check(results[TerrainMap.SAND].dist < 0.6 * results[TerrainMap.DIRT].dist, "sand stops much sooner than dirt")
     check(results[TerrainMap.GRAVEL].dev > 2 * results[TerrainMap.DIRT].dev, "gravel wobbles more than dirt")
-    check(results[TerrainMap.GRASS].dist < results[TerrainMap.DIRT].dist, "grass slower than dirt")
+    check(results[TerrainMap.GRASS].dist > results[TerrainMap.DIRT].dist, "grass slides a little: rolls farther than dirt")
     -- Live edit: stickier dirt
     terrain:fill(TerrainMap.DIRT)
-    terrain:setMaterial(TerrainMap.DIRT, { roll_friction = 0.2 })
+    terrain:setMaterial(TerrainMap.DIRT, { roll_friction = 0.3 })
     sim:seed(7)
     local b = ptq_new_ball("boule", 1, 1)
     sim:throw(b.id, C.circle_x, 0, b.r, 0, 3.2, 0, 0)
@@ -270,7 +270,8 @@ function tests.m4 ()
     ptq_throw_execute(b, angle, speed, loft, 0, false)
     local landed_t, max_t, min_radius = nil, 0, 99
     local t0 = elapsed
-    while (not sim:isSettled() or elapsed - t0 < 0.3) do
+    -- (until settled, and the close-up done growing if it started)
+    while (not sim:isSettled() or elapsed - t0 < 0.3 or (ptq_view.expanded and ptq_view.t < 1 and elapsed - t0 < 10)) do
         if (landed_t == nil and ptq_view.expanded) then landed_t = elapsed - t0 end
         max_t = math.max(max_t, ptq_view.t)
         if (ptq_view.expanded) then min_radius = math.min(min_radius, ptq_view.radius) end
@@ -590,6 +591,166 @@ function tests.m5_human ()
     log("done")
 end
 
+-- Rolling through the materials (Carte: gravel, sand, dirt, grass along x):
+-- a roulette crosses the sand at full power, a lob landing in sand dies
+-- there, one landing on grass rolls on
+function tests.roll_materials ()
+    local C = petanque_config
+    ptq.autopilot = true
+    local function predict (loft, power)
+        local ox, oy, oz = ptq_throw_origin(loft)
+        local _, lx, ly, sx, sy, out, landed = sim:predict(ox, oy, oz, 0, ptq_throw_speed(power, loft), C.lofts[loft].angle, 0, nil, "full")
+        return lx, sx, out
+    end
+    for _, turned in ipairs({ false, true }) do
+        ptq_apply_preset("Carte", 1)
+        while (ptq_terrain_pending()) do coroutine.yield() end
+        if (turned) then terrain:turn() end
+        local name = turned and "grass/dirt/sand/gravel" or "gravel/sand/dirt/grass"
+        local row, far, mono, last = {}, 0, true, 0
+        for p = 0.3, 1.001, 0.05 do
+            local lx, sx, out = predict(1, p)
+            local d = out and 99 or sx - C.circle_x
+            row[#row + 1] = string.format("%.2f:%.1f", p, d)
+            if (not out) then far = math.max(far, d) end
+            if (d < last - 0.3) then mono = false end
+            last = d
+        end
+        log("roulette %s: %s", name, table.concat(row, " "))
+        check(far > 7, "roulette reaches past 7 m (" .. name .. ")")
+        check(mono, "roulette goes farther with more power (" .. name .. ")")
+        -- Demi-portée landing in the sand strip (2.5-5 m, or 5-7.5 turned)
+        local target = turned and 6.2 or 3.7
+        local best
+        for p = 0.2, 1.0, 0.01 do
+            local lx, sx = predict(2, p)
+            if (best == nil and lx >= target) then best = { lx, sx } end
+        end
+        if (best ~= nil)
+        then
+            log("demi-portée into the sand: lands %.2f, stops %.2f", best[1], best[2])
+            check(best[2] - best[1] < 0.35, "a lob landing in sand almost stops (" .. name .. ")")
+        end
+    end
+    -- Grass: landing on it, the boule rolls on (vs sand)
+    ptq_apply_preset("Carte", 1)
+    while (ptq_terrain_pending()) do coroutine.yield() end
+    local best
+    for p = 0.2, 1.0, 0.01 do
+        local lx, sx = predict(2, p)
+        if (best == nil and lx >= 7.8) then best = { lx, sx } end
+    end
+    log("demi-portée onto the grass: lands %.2f, stops %.2f", best[1], best[2])
+    check(best[2] - best[1] > 0.4, "a lob landing on grass rolls on")
+    log("done")
+end
+
+-- Impacts (demi-portée vs plombée, dirt vs sand), a demi-portée rolling a
+-- little out of the sand, the smudge between mènes
+function tests.impacts ()
+    local C = petanque_config
+    ptq.autopilot = true
+    if (ptq.current ~= nil) then ptq_remove_ball(ptq.current) end
+    ptq.current = nil
+    sim:place(cochonnet.id, 9.5, 1.5)
+    -- Throws loft at a landing ~4 m out, on a flat court of mat; returns
+    -- the dent's depth at the landing, landing & stop x
+    local function throw_on (mat, loft)
+        terrain:fill(mat)
+        local ox, oy, oz = ptq_throw_origin(loft)
+        local speed
+        for s = 2, 12, 0.02 do
+            local _, lx = sim:predict(ox, oy, oz, 0, s, C.lofts[loft].angle, 0, nil, "flight")
+            if (lx >= 5) then speed = s break end
+        end
+        local _, lx, _, sx = sim:predict(ox, oy, oz, 0, speed, C.lofts[loft].angle, 0, nil, "full")
+        local b = ptq_new_ball("boule", 1, 1)
+        sim:throw(b.id, ox, oy, oz, 0, speed, C.lofts[loft].angle, 0)
+        wait_settled()
+        local bx = ball_pos(b)
+        local depth = -terrain:height(lx, 0)
+        ptq_remove_ball(b)
+        return depth, lx, bx, sx
+    end
+    local d = {}
+    for _, mat in ipairs({ "DIRT", "SAND" }) do
+        for _, loft in ipairs({ 2, 3 }) do
+            local depth, lx, bx, sx = throw_on(TerrainMap[mat], loft)
+            d[mat .. loft] = { depth = depth, roll = bx - lx }
+            log("%s %s: dent %.1f mm, lands %.2f, stops %.2f (predicted %.2f)", mat, C.lofts[loft].name, depth * 1000, lx, bx, sx)
+            check(math.abs(bx - sx) < 0.1, "stops where predicted (" .. mat .. " " .. C.lofts[loft].name .. ")")
+        end
+    end
+    check(d.DIRT2.depth < d.DIRT3.depth and d.SAND2.depth < d.SAND3.depth, "a demi-portée digs less than a plombée")
+    check(d.DIRT2.depth < d.SAND2.depth and d.DIRT3.depth < d.SAND3.depth, "dirt dents less than sand")
+    check(d.SAND2.roll > 0.1 and d.SAND2.roll < 0.6, "a demi-portée rolls a little out of the sand")
+    check(d.SAND3.roll < 0.15, "a plombée stays where it lands in sand")
+
+    -- A dent deflects a boule rolling past its side
+    terrain:fill(TerrainMap.DIRT)
+    local ox, oy, oz = ptq_throw_origin(1)
+    local _, _, _, _, sy0 = sim:predict(ox, oy, oz, 0, 4, C.lofts[1].angle, 0, nil, "full")
+    terrain:stampCrater(4, 0.06, 0.09, 0.012, 0.22)
+    local _, _, _, _, sy1 = sim:predict(ox, oy, oz, 0, 4, C.lofts[1].angle, 0, nil, "full")
+    log("roll past a dent: lateral %.3f -> %.3f m", sy0, sy1)
+    check(math.abs(sy1 - sy0) > 0.02, "a dent deflects a passing boule (and the preview)")
+
+    -- The rake: relief kept, dents blurred & shallower
+    ptq_apply_preset("Carte", 1)
+    while (ptq_terrain_pending()) do coroutine.yield() end
+    local e = terrain:elevation(4, 0.06)
+    terrain:stampCrater(4, 0.06, 0.09, 0.015, 0.22)
+    local before = terrain:height(4, 0.06) - e
+    ptq_rake_smudge()
+    local after = terrain:height(4, 0.06) - terrain:elevation(4, 0.06)
+    log("smudge: dent %.1f mm -> %.1f mm", -before * 1000, -after * 1000)
+    check(math.abs(terrain:elevation(4, 0.06) - e) < 1e-6, "the smudge keeps the relief")
+    check(after < 0 and -after < -before * 0.6, "the smudge blurs the dent")
+    wait(0.3)
+    shot("smudged")
+    log("done")
+end
+
+-- Relief view in a match: E (faked key press) on the player's turn
+function tests.relief_match ()
+    local C = petanque_config
+    math.randomseed(7)
+    ptq_game_new({ starting_team = 1, skip_intro = true })
+    local function until_state (name, timeout)
+        local t = elapsed + (timeout or 30)
+        while (G.state ~= name and elapsed < t) do coroutine.yield() end
+        return G.state == name
+    end
+    until_state("coch_aim")
+    wait(0.3)
+    local ox, oy, oz = ptq_throw_origin(2)
+    local speed = sim:solveSpeed(ox, oy, oz, 0, C.lofts[2].angle, 6.5, nil, "full", "cochonnet")
+    local T = C.throw
+    ptq_throw.forced = { power = ((speed - T.min_speed) / (C.lofts[2].max_speed - T.min_speed)) ^ (1 / T.curve), angle = 0, release = true }
+    check(until_state("aim", 20) and G.thrower.team == 1, "the player's turn")
+    wait(0.5)
+    -- E pressed for one frame (window proxied: keyIsPressed(KEY_E) true)
+    local real = window
+    local press = true
+    window = setmetatable({}, { __index = function (_, k)
+        local v = real[k]
+        if (type(v) ~= "function") then return v end
+        return function (_, key, ...)
+            if (k == "keyIsPressed" and key == GL.KEY_E and press) then return true end
+            return v(real, key, ...)
+        end
+    end })
+    coroutine.yield()
+    press = false
+    window = real
+    log("after E: on %s, state %s", tostring(ptq_relief.on), G.state)
+    wait(0.8)
+    check(ptq_relief.on and surface.relief_view > 0.99, "E opens the relief view in a match")
+    shot("relief_match")
+    ptq_relief_toggle(false)
+    log("done")
+end
+
 -- M5b: intro (heads, arc, plasma), coin toss & its perks
 function tests.m5b ()
     local C = petanque_config
@@ -870,6 +1031,468 @@ function tests.spread ()
     log("marker alpha %.2f", ptq_land_marker.alpha)
     check(ptq_land_marker.alpha < C.throw.marker_alpha[1] - 0.2, "far marker is fainter")
     shot("spread_marker")
+    log("done")
+end
+
+-- FX: collision particles (tap, hit, carreau), screen shake, carreau detection
+function tests.fx ()
+    ptq.autopilot = true
+    terrain:fill(TerrainMap.DIRT)
+    wait(1.0)
+    -- Shake: the cameras move, then settle back
+    ptq_shake(1)
+    local max = 0
+    for _ = 1, 6 do
+        coroutine.yield()
+        max = math.max(max, math.abs(ptq_shake_vec.x) + math.abs(ptq_shake_vec.y))
+    end
+    log("shake offset up to %.3f (world units)", max)
+    check(max > 0, "shake moves the camera")
+    wait(1.0)
+    check(ptq_shake_vec.x == 0 and ptq_shake_vec.y == 0, "shake settles back")
+    -- Bursts next to the cochonnet (kept in the close-up view)
+    local cx, cy = ball_pos(cochonnet)
+    ptq_burst(cx - 0.3, cy, 0.04, "tap", 0.3)
+    ptq_burst(cx, cy + 0.25, 0.04, "hit", 1)
+    wait(0.2)
+    shot("fx_hits")
+    wait(1.0)
+    -- Carreau, from synthetic events: a team 1 shooter hits a team 2 boule
+    -- hard, stops on its spot, the other one goes away
+    local shooter = ptq.current
+    local target = ptq_new_ball("boule", 2, 1)
+    sim:place(target.id, cx + 0.5, cy)
+    ptq_throw.flying = shooter
+    local before = ptq_carreau_count
+    ptq_particles_event({ type = "hit", id = shooter.id, other = target.id, x = cx + 0.46, y = cy, z = 0.04, speed = 5 })
+    sim:place(target.id, cx + 1.5, cy)
+    ptq_particles_event({ type = "stop", id = shooter.id, x = cx + 0.48, y = cy, z = 0.04, speed = 0 })
+    check(ptq_carreau_count == before + 1, "carreau detected")
+    wait(0.3)
+    shot("fx_carreau")
+    -- Not a carreau: the shooter stops far from the impact
+    ptq_particles_event({ type = "hit", id = shooter.id, other = target.id, x = cx + 1.46, y = cy, z = 0.04, speed = 5 })
+    ptq_particles_event({ type = "stop", id = shooter.id, x = cx + 0.9, y = cy, z = 0.04, speed = 0 })
+    check(ptq_carreau_count == before + 1, "no carreau when the shooter rolls on")
+    wait(1.5)
+    -- In the close-up covering the window: the same pixel size, on the spot
+    ptq_view_toggle()
+    wait(1.0)
+    check(ptq_view_open(), "close-up open")
+    ptq_burst(cx + 0.1, cy, 0.04, "hit", 1)
+    wait(0.2)
+    shot("fx_close")
+    ptq_view_toggle()
+    wait(1.0)
+    log("done")
+end
+
+-- Cochonnet knocks: typical throws hitting it, in a sim of their own (dirt,
+-- fresh each time): how far it goes & how high it jumps
+function tests.coch_knock ()
+    local C = petanque_config
+    local function run (name, loft_i, target, mode, speed_override)
+        local t = TerrainMap.new(C.cells_x, C.cells_y, L, W, C.display_scale)
+        t:fill(TerrainMap.DIRT)
+        local s = PetanqueSim.new(t)
+        s:setParams(C.sim)
+        local coch = s:addBall("cochonnet")
+        s:place(coch, 6, 0)
+        local b = s:addBall("boule", 1, 1)
+        local loft = C.lofts[loft_i]
+        local ox, oz = 0.5, loft.release_z
+        local speed = speed_override or s:solveSpeed(ox, 0, oz, 0, loft.angle, target - ox, nil, mode, "boule")
+        s:throw(b, ox, 0, oz, 0, speed, loft.angle)
+        local max_z, hit_speed = 0, 0
+        for _ = 1, 60 * 12 do
+            s:step(1 / 60)
+            for _, e in ipairs(s:pollEvents()) do
+                if (e.type == "hit") then hit_speed = math.max(hit_speed, math.abs(e.speed or 0)) end
+            end
+            local _, _, z = s:getBall(coch)
+            if (z ~= nil) then max_z = math.max(max_z, z - s:radius(coch)) end
+            if (s:isSettled()) then break end
+        end
+        local x, y, _, _, _, _, phase = s:getBall(coch)
+        local d = x and math.sqrt((x - 6) ^ 2 + y ^ 2) or -1
+        log("%-22s speed %.2f, hit %.2f m/s: cochonnet %.2f m away, up to %.0f cm, %s",
+            name, speed, hit_speed, d, max_z * 100, phase or "gone")
+        return d, max_z, phase
+    end
+    local d = run("roulette, touches", 1, 6.4, "full")
+    check(d > 0.05 and d < 0.8, "a boule rolling into it nudges it (under 0.8 m)")
+    run("demi-portee, touches", 2, 6.3, "full")
+    local phase
+    d, _, phase = run("plombee onto it", 3, 6.0, "flight")
+    check(phase ~= "dead" and d < 2, "a plombée landing on it sends it under 2 m")
+    d, _, phase = run("demi-portee onto it", 2, 6.0, "flight")
+    check(phase ~= "dead" and d < 2, "a demi-portée landing on it sends it under 2 m")
+    d = run("tir roulette (6 m/s)", 1, 0, nil, 6)
+    check(d > 0.8, "a shot still sends it away")
+    log("done")
+end
+
+-- Grass: spawn mask (patch's heart, edges, planks), blades laid down by a
+-- rolling boule, wide & close-up views
+function tests.grass ()
+    local C = petanque_config
+    ptq.autopilot = true
+    -- The preset's image loads in the background
+    local t = elapsed + 5
+    while (ptq_terrain_pending() and elapsed < t) do coroutine.yield() end
+    wait(0.3)
+    check(grass ~= nil, "grass field created")
+    if (grass == nil) then return end
+    local L, W = C.court_x, C.court_y
+    log("blades %d, grass at (8.75, 0): %s", grass.blade_count, tostring(terrain:dominant(8.75, 0) == TerrainMap.GRASS))
+    check(grass.blade_count > 1000, "blades spawned")
+    check(grass:mask(8.75, 0) > 0.99, "mask full in the patch's heart")
+    check(grass:mask(5, 0) == 0, "no mask off the grass")
+    check(grass:mask(7.52, 0) < 0.3, "mask fades at the patch's edge")
+    check(grass:mask(8.75, W / 2 - 0.02) > 0.99 and grass:mask(L - 0.02, 0) > 0.99, "planks are not an edge")
+    sim:place(cochonnet.id, 3, 0.5)
+    wait(0.5)
+    shot("grass_wide")
+
+    -- Close-up on the patch (the 3/4 view's angle)
+    local frame = ptq_frame_camera
+    local target = { 8.6, -0.2 }
+    function ptq_frame_camera ()
+        local pitch = math.rad(-C.camera.pitch)
+        local d = 160
+        local tw = ptq_world(target[1], target[2], 0)
+        cam_main.position = vec3.new(tw.x, tw.y + d * math.sin(pitch), tw.z + d * math.cos(pitch))
+    end
+    wait(0.3)
+    shot("grass_close")
+
+    -- A boule rolling through: the blades lie down along its path
+    local b = ptq.current
+    local ox, oy = 7.0, -0.3
+    local speed = sim:solveSpeed(ox, oy, b.r, 0, 0, 2.2, nil, "full")
+    sim:throw(b.id, ox, oy, b.r, 0, speed, 0, 0)
+    wait(0.4)
+    shot("grass_rolling")
+    wait_settled()
+    local x, y = ball_pos(b)
+    log("boule stopped at (%.3f, %.3f), trail at 8.0: %.2f, beside: %.2f", x, y,
+        grass:trailAmount(8.0, oy), grass:trailAmount(8.0, oy + 0.3))
+    check(grass:trailAmount(8.0, oy) > 0.5, "blades laid down on the path")
+    check(grass:trailAmount(8.0, oy + 0.3) == 0, "blades standing off the path")
+    shot("grass_trail")
+    -- A diagonal one
+    b = ptq_next_boule()
+    sim:throw(b.id, 7.2, 0.9, b.r, -35, sim:solveSpeed(7.2, 0.9, b.r, -35, 0, 1.6, nil, "full"), 0, 0)
+    wait_settled()
+    shot("grass_trail2")
+    -- Recovering
+    local before = grass:trailAmount(8.0, oy)
+    wait(2)
+    log("trail at 8.0 after 2 s: %.2f (was %.2f)", grass:trailAmount(8.0, oy), before)
+    check(C.grass.trail_recover <= 0 or grass:trailAmount(8.0, oy) < before, "blades stand back up")
+    -- Court turned: the trail turns with it
+    terrain:turn()
+    grass:turnTrail()
+    wait(0.3)
+    check(grass:trailAmount(L - 8.0, -oy) > 0.3, "trail turned with the court")
+    ptq_frame_camera = frame
+    wait(0.3)
+    shot("grass_turned")
+    log("done")
+end
+
+-- Relief: the preset's elevation, kept by the marks' healing, turning with
+-- the court; rolls bending down its slopes, the AI aiming for it; the
+-- ground mesh on it & the relief view
+function tests.relief ()
+    local C = petanque_config
+    local L, W = C.court_x, C.court_y
+    ptq.autopilot = true
+    ptq_apply_preset("Carte", 1)
+    local t = elapsed + 5
+    while (ptq_terrain_pending() and elapsed < t) do coroutine.yield() end
+    wait(0.3)
+    check(surface ~= nil, "ground mesh (TerrainSurface) created")
+
+    local lo, hi = terrain:elevationRange()
+    log("elevation %.4f to %.4f m", lo, hi)
+    check(hi - lo > 0.02 and hi - lo < 0.12, "a relief of a few centimeters")
+    local max_g, sum_g, n = 0, 0, 0
+    for x = 0.2, L - 0.2, 0.05 do
+        for y = -W / 2 + 0.2, W / 2 - 0.2, 0.05 do
+            local gx, gy = terrain:gradient(x, y)
+            local g = math.sqrt(gx * gx + gy * gy)
+            max_g, sum_g, n = math.max(max_g, g), sum_g + g, n + 1
+        end
+    end
+    log("slopes: mean %.4f, max %.4f m/m", sum_g / n, max_g)
+    check(max_g < 0.08, "slopes a boule can stop on")
+    local gx, gy = terrain:gradient(C.circle_x, C.circle_y)
+    check(math.sqrt(gx * gx + gy * gy) < 0.003, "the throwing circle is level")
+
+    -- Marks over the relief: dug, healed back to it, the relief kept
+    local e = terrain:elevation(5, 0.3)
+    terrain:stampCrater(5, 0.3, 0.07, 0.01, 0.3)
+    check(terrain:height(5, 0.3) < e - 0.005, "a crater digs into the relief")
+    terrain:relax(10, 5)
+    check(math.abs(terrain:height(5, 0.3) - e) < 1e-4, "healed back to the relief")
+    terrain:resetHeight()
+    check(math.abs(terrain:elevation(5, 0.3) - e) < 1e-6, "resetHeight keeps the relief")
+    terrain:turn()
+    check(math.abs(terrain:elevation(L - 5, -0.3) - e) < 1e-5, "the relief turns with the court")
+    terrain:turn()
+
+    -- A roulette straight along x drifts off its line
+    local ox, oy, oz = ptq_throw_origin(1)
+    local la = C.lofts[1].angle
+    local speed = sim:solveSpeed(ox, oy, oz, 0, la, 6, nil, "full")
+    local _, _, _, sx, sy = sim:predict(ox, oy, oz, 0, speed, la, 0, nil, "full")
+    log("roulette along x: stops at (%.3f, %.3f)", sx, sy)
+    check(math.abs(sy - oy) > 0.02, "the roll drifts down the slopes")
+    -- The AI reads it: its throw stops at the target (prediction), and
+    -- (with the sim's randomness) near it for real
+    local tx, ty = 6.5, 0.4
+    local oz2 = select(3, ptq_throw_origin(2))
+    local angle, aspeed, out = ptq_ai_solve(tx, ty, 2, "full")
+    local _, _, _, px, py = sim:predict(ox, oy, oz2, angle, aspeed, C.lofts[2].angle, 0, nil, "full")
+    local miss = math.sqrt((px - tx) ^ 2 + (py - ty) ^ 2)
+    log("AI demi-portée to (%.2f, %.2f): angle %.2f, predicted stop (%.3f, %.3f), miss %.3f", tx, ty, angle, px, py, miss)
+    check(not out and miss < 0.05, "the AI aims for the relief")
+    local b = ptq.current
+    sim:throw(b.id, ox, oy, oz2, angle, aspeed, C.lofts[2].angle, 0)
+    wait_settled()
+    local bx, by = ball_pos(b)
+    log("thrown: stopped at (%.3f, %.3f), %.3f from the target", bx, by, math.sqrt((bx - tx) ^ 2 + (by - ty) ^ 2))
+    check(math.sqrt((bx - tx) ^ 2 + (by - ty) ^ 2) < 0.3, "the real throw ends near the target")
+    local _, _, bz = ball_pos(b)
+    check(math.abs(bz - b.r - terrain:height(bx, by)) < 0.005, "the boule rests on the relief")
+    shot("relief_ground")
+
+    -- Relief view (a boule in the hand)
+    ptq_next_boule()
+    wait(0.2)
+    ptq_relief_toggle(true)
+    wait(0.15)
+    shot("relief_view_spreading")
+    wait(1.0)
+    check(surface.relief_view > 0.99, "relief view shown")
+    shot("relief_view")
+    wait(0.5)
+    shot("relief_view_later")
+
+    -- Low view across the court: the ground on its relief
+    local frame = ptq_frame_camera
+    function ptq_frame_camera ()
+        set_camera_rotation(cam_main, -20, 0)
+        cam_main.position = ptq_world(6.0, -W / 2 - 2.6, 1.15)
+    end
+    wait(0.3)
+    shot("relief_view_low")
+    ptq_relief_toggle(false)
+    wait(1.0)
+    check(surface.relief_view < 0.01, "relief view hidden")
+    shot("relief_low")
+    ptq_frame_camera = frame
+    set_camera_rotation(cam_main, C.camera.pitch, 0)
+    log("done")
+end
+
+-- The aim preview's ghost throw: the real throw follows its path exactly
+-- (gravel's random kicks, other balls), and the sim is left untouched
+function tests.ghost ()
+    local C = petanque_config
+    ptq.autopilot = true
+    wait(0.3)
+    if (sim.ghostThrow == nil) then check(false, "sim:ghostThrow exists (rebuild)") return end
+    terrain:fill(TerrainMap.GRAVEL)
+    sim:place(cochonnet.id, 7, 0.4)
+    local b = ptq.current
+    local loft = 1
+    local ox, oy, oz = ptq_throw_origin(loft)
+    local la = C.lofts[loft].angle
+    local function run (angle, speed, what)
+        sim:pickUp(b.id)
+        local cx0, cy0 = sim:getBall(cochonnet.id)
+        local rev0 = terrain.revision
+        local pts, lx, ly, sx, sy, out, landed, contact = sim:ghostThrow(b.id, ox, oy, oz, angle, speed, la, 0, nil, "full")
+        local cx1, cy1 = sim:getBall(cochonnet.id)
+        check(sim:phase(b.id) == "hand" and cx0 == cx1 and cy0 == cy1 and terrain.revision == rev0,
+            what .. ": the ghost leaves the sim as it was")
+        local _, _, _, px, py = sim:predict(ox, oy, oz, angle, speed, la, 0, nil, "full")
+        ptq.events = {}
+        sim:throw(b.id, ox, oy, oz, angle, speed, la, 0)
+        local hit = nil
+        local t = elapsed + 15
+        while (elapsed < t and not sim:isSettled()) do
+            coroutine.yield()
+            for _, e in ipairs(ptq.events) do
+                if (hit == nil and e.type == "hit" and (e.id == b.id or e.other == b.id)) then hit = e end
+            end
+        end
+        local bx, by = ball_pos(b)
+        return { pts = pts, sx = sx, sy = sy, contact = contact, bx = bx, by = by, px = px, py = py, hit = hit }
+    end
+    -- Alone on gravel: the stop, to the millimeter
+    local r = run(2, 6.0, "gravel roll")
+    local err = math.sqrt((r.bx - r.sx) ^ 2 + (r.by - r.sy) ^ 2)
+    local perr = math.sqrt((r.bx - r.px) ^ 2 + (r.by - r.py) ^ 2)
+    log("gravel roll: stopped (%.4f, %.4f), ghost (%.4f, %.4f) error %.5f m, predict error %.4f m", r.bx, r.by, r.sx, r.sy, err, perr)
+    check(not r.contact and err < 0.001, "the ghost's stop is the real stop")
+    shot("ghost_gravel")
+    -- Into the cochonnet: the path ends where the boule touches it
+    terrain:fill(TerrainMap.DIRT)
+    sim:place(cochonnet.id, ox + 1.6, oy)
+    r = run(0, 6.0, "into the cochonnet")
+    local n = #r.pts
+    local hx, hy = r.pts[n - 2], r.pts[n - 1]
+    log("contact %s, ghost path ends (%.3f, %.3f), real hit %s", tostring(r.contact), hx, hy,
+        r.hit and string.format("(%.3f, %.3f)", r.hit.x, r.hit.y) or "none")
+    check(r.contact and r.hit ~= nil, "the ghost sees the contact the throw makes")
+    check(r.hit ~= nil and math.abs(hx - r.hit.x) < b.r + cochonnet.r, "the path ends at the contact")
+    log("done")
+end
+
+-- A plombée's dent shows on the court as it lands, not once the boule
+-- stopped (or rolled out of it); the boule rolls on as if it weren't there
+function tests.crater_timing ()
+    local C = petanque_config
+    ptq.autopilot = true
+    wait(0.3)
+    for _, mat in ipairs({ "DIRT", "SAND" }) do
+        terrain:fill(TerrainMap[mat])
+        sim:place(cochonnet.id, 9, 1.2)
+        local b = ptq.current
+        sim:pickUp(b.id)
+        local loft = 3
+        local ox, oy, oz = ptq_throw_origin(loft)
+        local speed = ptq_throw_speed(0.55, loft)
+        local _, _, _, sx, sy = sim:predict(ox, oy, oz, 0, speed, C.lofts[loft].angle, 0, nil, "full")
+        ptq.events = {}
+        sim:throw(b.id, ox, oy, oz, 0, speed, C.lofts[loft].angle, 0)
+        local t0 = elapsed
+        local land, land_t, dent_t, stop_t
+        while (elapsed < t0 + 10 and (stop_t == nil or dent_t == nil)) do
+            coroutine.yield()
+            for _, e in ipairs(ptq.events) do
+                if (land == nil and e.type == "land" and e.id == b.id) then land, land_t = e, elapsed end
+            end
+            if (land ~= nil and dent_t == nil and terrain:displayHeight(land.x, land.y) < -0.001) then dent_t = elapsed end
+            if (stop_t == nil and sim:isSettled()) then stop_t = elapsed end
+        end
+        local bx, by = ball_pos(b)
+        log("%s plombée: landed %.2f s, dent shown %s s after, stopped %.2f s after, stop error vs predict %.4f m", mat,
+            (land_t or 0) - t0, dent_t and string.format("%.2f", dent_t - land_t) or "never", (stop_t or 0) - (land_t or 0),
+            math.sqrt((bx - sx) ^ 2 + (by - sy) ^ 2))
+        check(dent_t ~= nil and dent_t - land_t < 0.05, mat .. ": the dent shows as it lands")
+        check(math.sqrt((bx - sx) ^ 2 + (by - sy) ^ 2) < 0.05, mat .. ": the boule stops where predicted (not trapped in its dent)")
+        wait(0.1)
+        if (land ~= nil)
+        then
+            local shown, felt = terrain:displayHeight(land.x, land.y), terrain:height(land.x, land.y)
+            log("%s: at the landing, shown %.4f m, felt %.4f m", mat, shown, felt)
+            check(math.abs(shown - felt) < 1e-5 and felt < -0.001, mat .. ": once stopped, the dent is felt as shown")
+        end
+        ptq_remove_ball(b)
+        ptq_next_boule()
+        wait(0.2)
+    end
+    log("done")
+end
+
+-- The count: picks agreeing on a team score its boules ahead at once, a
+-- contest only when the other team's nearest is within reach
+function tests.count_claim ()
+    local C = petanque_config
+    ptq.autopilot = true
+    wait(0.3)
+    G.state = "test"
+    terrain:fill(TerrainMap.DIRT)
+    local rb, rc = C.sim.boule_radius, C.sim.cochonnet_radius
+    local function layout (spec)
+        for _, b in ipairs(G.boules) do if (balls[b.id] ~= nil) then ptq_remove_ball(b) end end
+        G.boules, G.override, G.percv = {}, nil, {}
+        sim:place(cochonnet.id, 6, 0)
+        for _, e in ipairs(spec) do
+            local b = ptq_new_ball("boule", e[1], 1)
+            local d = e[2] + rb + rc
+            local a = math.rad(e[3])
+            sim:place(b.id, 6 + d * math.cos(a), d * math.sin(a))
+            table.insert(G.boules, b)
+        end
+    end
+    for _, team in ipairs(G.teams) do for _, p in ipairs(team.players) do p.perks = {} end end
+    -- A at 5 & 15 cm, B at 60 cm: A's second boule is obvious
+    layout({ { 1, 0.05, 180 }, { 1, 0.15, 120 }, { 2, 0.60, 0 } })
+    local claim = ptq_count_claim(G, G.boules[2])
+    check(#claim.run == 1 and claim.run[1].ball == G.boules[1], "the boule ahead of the pick (same team) scores with it")
+    check(claim.rival ~= nil and claim.rival.ball == G.boules[3] and not claim.in_range, "B's boule far behind: no contest")
+    -- B at 16 cm: within B's window (3 cm) of the pick
+    layout({ { 1, 0.05, 180 }, { 1, 0.15, 120 }, { 2, 0.16, 0 } })
+    claim = ptq_count_claim(G, G.boules[2])
+    check(#claim.run == 1 and claim.in_range, "B 1 cm behind the pick: it may contest it")
+    -- Measured: settled
+    ptq_reveal_pair(G, G.boules[2], G.boules[3])
+    claim = ptq_count_claim(G, G.boules[2])
+    check(not claim.in_range and not claim.rival_wins, "measured: the pick holds, no contest")
+    -- B between A's boules: the run stops at it, B ahead of the pick
+    layout({ { 1, 0.05, 180 }, { 2, 0.10, 0 }, { 1, 0.30, 120 } })
+    claim = ptq_count_claim(G, G.boules[3])
+    check(#claim.run == 1 and claim.ahead and claim.in_range, "a B boule before the pick: only the boules before it score")
+    log("done")
+end
+
+-- The throwing circle: a new spot each mène (on the court, in its range),
+-- the ground scuffed under it, the old patch gone
+function tests.circle ()
+    local C = petanque_config
+    local L, W = C.court_x, C.court_y
+    ptq.autopilot = true
+    math.randomseed(3)
+    check(terrain.has_scuff, "free play: the circle's home spot is scuffed")
+    check(C.circle_x == C.circle_home.x and C.circle_y == C.circle_home.y, "free play: the circle at home")
+    wait(0.5)
+    shot("circle_home")
+    local R, ys, inside = C.circle_range, {}, true
+    for i = 1, 40 do
+        local x, y = ptq_circle_new_mene()
+        ys[#ys + 1] = y
+        inside = inside and x > 0.3 and x < L / 2 and math.abs(y) < W / 2 - 0.3
+            and math.abs(x - C.circle_home.x) <= R.x + 1e-6 and math.abs(y - C.circle_home.y) <= R.y + 1e-6
+    end
+    table.sort(ys)
+    log("circle y over 40 mènes: %.2f to %.2f", ys[1], ys[#ys])
+    check(inside, "the circle stays in its range, its scuff on the court")
+    check(ys[#ys] - ys[1] > 1.2, "the circle moves up & down the court")
+    for k, y in ipairs({ 1.1, -1.1 }) do
+        ptq_circle_place(C.circle_home.x, y)
+        wait(0.4)
+        local ox, oy = ptq_throw_origin(1)
+        check(ox == C.circle_x and oy == C.circle_y, "throws start from the moved circle")
+        shot("circle_moved_" .. k)
+    end
+    -- On grass: no blades in the circle, the scuff alone leaves them
+    if (grass ~= nil)
+    then
+        local x, y = C.circle_home.x, 0
+        terrain:paintCircle(TerrainMap.GRASS, x, y, 1.2, 1, 0.1)
+        grass:clearBareSpot()
+        grass:update(0)
+        local n0 = grass.blade_count
+        local rev = terrain.revision
+        ptq_circle_place(x, y)
+        check(terrain.revision == rev, "the scuff is only drawn (the terrain's layout untouched)")
+        grass:update(0)
+        local n1 = grass.blade_count
+        log("grass blades: %d without the bare spot, %d with it", n0, n1)
+        check(n1 < n0 - 100, "no grass blades in the circle")
+        check(grass.blade_count > 0, "grass kept around it")
+        wait(0.4)
+        shot("circle_on_grass")
+    end
+    terrain:clearScuff()
+    check(not terrain.has_scuff, "scuff cleared")
+    wait(0.3)
+    shot("circle_cleared")
     log("done")
 end
 

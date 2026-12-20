@@ -24,6 +24,7 @@ ptq_view = {
     coch_last = nil,    -- cochonnet's last position at rest {x, y}
     frozen = nil,       -- knocked: the camera stays on this spot until settled
     active = false,     -- spawned the first time a boule comes within V.spawn_dist of the cochonnet
+    manual = false,     -- opened by the player (ptq_view_toggle): stays until closed
 }
 
 coch_view = SubScene.new(V.texture_size, V.texture_size)
@@ -57,6 +58,36 @@ function ptq_view_hold (radius)
     v.hold = 1
     v.fit = radius
     v.active = true
+end
+
+-- The player opens / closes the close-up on the cochonnet (V / button)
+function ptq_view_toggle ()
+    local v = ptq_view
+    if (v.manual)
+    then
+        ptq_view_close_manual()
+    elseif (cochonnet ~= nil and sim:getBall(cochonnet.id) ~= nil)
+    then
+        v.manual = true
+        v.watch = nil
+        v.follow = nil
+        v.expanded = true
+        v.fit = V.manual_radius
+        v.active = true
+    end
+end
+
+-- Closes the player's close-up (no-op if not open). Something else using
+-- the view meanwhile (a measure following a ball) keeps it open.
+function ptq_view_close_manual ()
+    local v = ptq_view
+    if (not v.manual) then return end
+    v.manual = false
+    if (v.follow == nil)
+    then
+        v.fit = nil
+        v.expanded = false
+    end
 end
 
 -- Lets the close-up shrink back
@@ -178,10 +209,17 @@ end
 
 function ptq_view_update (dt, ww, wh)
     local v = ptq_view
+    if (v.manual)
+    then
+        -- Kept open (not shrinking after the hold) until closed; gone with the cochonnet
+        if (cochonnet_pos() == nil) then ptq_view_close_manual()
+        else v.active, v.expanded, v.hold = true, true, V.hold end
+    end
     spawn_update()
     if (not v.active) then
-        -- Not spawned yet: nothing shown, nothing rendered
-        v.expanded, v.watch, v.follow, v.frozen, v.fit, v.t = false, nil, nil, nil, nil, 0
+        -- Not spawned yet: nothing shown, nothing rendered. (The watched
+        -- ball stays watched: it lands far, then rolls in & spawns the view.)
+        v.expanded, v.follow, v.frozen, v.fit, v.t = false, nil, nil, nil, 0
         ptq_inset.alpha, ptq_inset_frame.alpha = 0, 0
         ptq_inset.scaling = vec3.new(0, 0, 1)
         ptq_inset_frame.scaling = vec3.new(0, 0, 1)
@@ -248,8 +286,11 @@ function ptq_view_update (dt, ww, wh)
     set_camera_rotation(cam_coch, V.pitch, 0)
     local target = ptq_world(v.tx, v.ty, 0)
     local t = math.rad(-V.pitch)
-    cam_coch.position = vec3.new(target.x,
-        target.y + v.dist * S * math.sin(t),
+    local o = ptq_shake_vec or vec3.new(0, 0, 0)
+    local k = C.fx.shake.coch_scale
+    o = vec3.new(o.x * k, o.y * k, 0)
+    cam_coch.position = vec3.new(target.x + o.x,
+        target.y + v.dist * S * math.sin(t) + o.y,
         target.z + v.dist * S * math.cos(t))
 
     -- Texture resolution: the inset's, then the window's (capped)
@@ -263,7 +304,9 @@ function ptq_view_update (dt, ww, wh)
     local face_up = vec3.new(V.pitch, 0, 0)
     for _, b in pairs(balls) do b.plane.rotation = face_up end
     for _, p in ipairs(ptq_fx_planes or {}) do p.rotation = face_up end
+    if (ptq_particles_layout ~= nil) then ptq_particles_layout("coch") end
     coch_view:render()
+    if (ptq_particles_layout ~= nil) then ptq_particles_layout("main") end
     local face_main = vec3.new(C.camera.pitch, 0, 0)
     for _, b in pairs(balls) do b.plane.rotation = face_main end
     for _, p in ipairs(ptq_fx_planes or {}) do p.rotation = face_main end

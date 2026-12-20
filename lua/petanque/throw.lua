@@ -38,6 +38,47 @@ for i = 1, 40 do
     dot.alpha = 0
     ptq_aim_dots[i] = dot
 end
+-- Cochonnet range: two dotted arcs around the circle, at the rules' min &
+-- max distances (shown while the cochonnet is thrown)
+ptq_range = { alpha = 0, arcs = {} }
+local range_texture = petanque_tex.disc(32, 0xfff1c2, 0.3)
+for a = 1, 2 do
+    local arc = {}
+    for i = 1, 36 do
+        local dot = ptq_add(GL.Plane.new(range_texture))
+        dot.rotation = vec3.new(-90, 0, 0)
+        dot.alpha = 0
+        arc[i] = dot
+    end
+    ptq_range.arcs[a] = arc
+end
+
+local function range_update (dt)
+    local R = C.rules
+    local show = G ~= nil and (G.state == "coch_aim" or G.state == "coch_flight")
+    ptq_range.alpha = ptq_clamp(ptq_range.alpha + (show and dt or -dt) / 0.3, 0, 1)
+    local alpha = ptq_range.alpha * (0.6 + 0.15 * math.sin(time * 3))
+    for a, arc in ipairs(ptq_range.arcs) do
+        local r = a == 1 and R.cochonnet_min or R.cochonnet_max
+        -- Within the court's width (and length)
+        local half = math.asin(ptq_clamp((C.court_y / 2 - 0.08) / r, 0, 1))
+        for i, dot in ipairs(arc) do
+            if (ptq_range.alpha > 0)
+            then
+                local ang = ptq_lerp(-half, half, (i - 1) / (#arc - 1))
+                local x, y = C.circle_x + r * math.cos(ang), C.circle_y + r * math.sin(ang)
+                local inside = x < C.court_x - 0.05 and math.abs(y) < C.court_y / 2
+                dot.translation = ptq_world(x, y, ptq_ground_z(x, y, 0.02) + 0.005)
+                local s = 0.04 * S
+                dot.scaling = vec3.new(s, s, 1)
+                dot.alpha = inside and alpha or 0
+            else
+                dot.alpha = 0
+            end
+        end
+    end
+end
+
 ptq_land_marker = ptq_add(GL.Plane.new(petanque_tex.ring(96, 0xffe28a, 0.18)))
 ptq_land_marker.rotation = vec3.new(-90, 0, 0)
 ptq_land_marker.alpha = 0
@@ -180,13 +221,13 @@ table.insert(ptq_loft_icons.planes, ptq_loft_icons.selected)
 
 -- Origin of a throw: the circle, at the loft's release height
 function ptq_throw_origin (loft)
-    return C.circle_x, C.circle_y, C.lofts[loft or ptq_throw.loft].release_z
+    return C.circle_x, C.circle_y, ptq_circle_ground() + C.lofts[loft or ptq_throw.loft].release_z
 end
 
 -- Speed of a throw at power (0-1) with a loft
 function ptq_throw_speed (power, loft)
     local T = C.throw
-    return ptq_lerp(T.min_speed, C.lofts[loft].max_speed, power ^ T.curve)
+    return ptq_lerp(T.min_speed, C.lofts[loft].max_speed, power ^ (C.lofts[loft].curve or T.curve))
 end
 
 -- Throws ball now (the player's or the AI's), steered by the player if human
@@ -194,6 +235,7 @@ function ptq_throw_execute (ball, angle, speed, loft, spin, human)
     local ox, oy, oz = ptq_throw_origin(loft)
     local t = ptq_throw
     t.flying = ball
+    if (ptq_carreau_reset ~= nil) then ptq_carreau_reset() end
     t.origin = { ox, oy }
     t.flight_angle = angle
     t.flight_loft = loft
@@ -210,8 +252,13 @@ end
 
 -- Player's landing spread (radius, meters) for a flight landing at
 -- (lx, ly) from (ox, oy): grows with the distance
-function ptq_throw_spread (ox, oy, lx, ly)
+-- loft & role given: 0 when the role throws that loft with full precision
+-- (C.role_exact)
+function ptq_throw_spread (ox, oy, lx, ly, loft, role)
     local T = C.throw
+    for _, l in ipairs(role and C.role_exact[role] or {}) do
+        if (l == loft) then return 0 end
+    end
     return T.spread_base + T.spread_per_m * math.sqrt((lx - ox) ^ 2 + (ly - oy) ^ 2)
 end
 
@@ -228,7 +275,7 @@ local function throw_with_spread (b, t)
     then
         local rng = ptq_rng or math.random
         -- Uniform direction, radius biased toward the middle
-        local r = ptq_throw_spread(ox, oy, lx, ly) * math.abs(rng() + rng() - 1)
+        local r = ptq_throw_spread(ox, oy, lx, ly, t.loft, ptq_thrower_role()) * math.abs(rng() + rng() - 1)
         local a = rng() * 2 * math.pi
         local along, across = r * math.cos(a), r * math.sin(a)
         angle = angle + math.deg(math.atan(across, d))
@@ -419,52 +466,76 @@ function ptq_throw_update (dt)
     local roll_share = role ~= nil and C.roll_preview[t.loft] and C.roll_preview[t.loft][role] or nil
     if (pw ~= nil)
     then
-        local points, lx, ly, sx, sy, out, landed = sim:predict(ox, oy, oz, pa,
-            ptq_throw_speed(pw, t.loft), C.lofts[t.loft].angle, t.spin, ptq_throw_mods,
-            roll_share and "full" or "flight", (cochonnet ~= nil and b == cochonnet) and "cochonnet" or "boule")
-        if (roll_share) then landed = cut_at_contact(points, b, lx, ly, landed) end
+        local mode = roll_share and "full" or "flight"
+        local points, lx, ly, sx, sy, out, landed
+        if (sim.ghostThrow ~= nil and b ~= nil)
+        then
+            -- The throw itself run ahead (other balls, the ground's random
+            -- kicks, its own marks), ending at its first contact: the path
+            -- the ball will take if released now
+            points, lx, ly, sx, sy, out, landed = sim:ghostThrow(b.id, ox, oy, oz, pa,
+                ptq_throw_speed(pw, t.loft), C.lofts[t.loft].angle, t.spin, ptq_throw_mods, mode)
+        else
+            -- (older executable: alone on the court, cut at the first contact)
+            points, lx, ly, sx, sy, out, landed = sim:predict(ox, oy, oz, pa,
+                ptq_throw_speed(pw, t.loft), C.lofts[t.loft].angle, t.spin, ptq_throw_mods,
+                mode, (cochonnet ~= nil and b == cochonnet) and "cochonnet" or "boule")
+            if (roll_share) then landed = cut_at_contact(points, b, lx, ly, landed) end
+        end
         t.preview = { points = points, land_x = lx, land_y = ly, out = out, landed = landed }
     end
-    -- Aim dots: along the ground path (roll_share), else a line to the landing point
-    local path_n, path_len, cum = 0, 0, nil
+    -- Aim dots: along the ground path (roll_share), else a line to the landing
+    -- point. from_landing: the line, then the roll from the landing point on.
+    local from_landing = roll_share and C.roll_preview[t.loft].from_landing
+    local path_n, path_len, cum, land_d = 0, 0, nil, 0
     if (t.preview ~= nil and roll_share)
     then
         local pts = t.preview.points
+        local lx, ly = t.preview.land_x, t.preview.land_y
         cum = { 0 }
         for k = 4, #pts, 3 do
             local dx, dy = pts[k] - pts[k - 3], pts[k + 1] - pts[k - 2]
             path_len = path_len + math.sqrt(dx * dx + dy * dy)
             cum[#cum + 1] = path_len
+            if (from_landing and land_d == 0 and math.abs(pts[k] - lx) < 1e-4 and math.abs(pts[k + 1] - ly) < 1e-4)
+            then
+                land_d = path_len
+            end
         end
         path_n = #cum
+        -- Cut in flight (contact before the landing): only the line
+        if (from_landing and (not t.preview.landed or land_d == 0)) then cum = nil end
     end
+    -- Dots on the path: the whole of them, or after the line's (from_landing)
     local dots = ptq_aim_dots
-    local use = (cum ~= nil and path_len > 0.05) and #dots or ptq_aim_dots_line
+    local line_n = (t.preview ~= nil and (from_landing or cum == nil or path_len <= 0.05)) and ptq_aim_dots_line or 0
+    local roll_len = cum ~= nil and (path_len - land_d) * roll_share or 0
+    local path_dots = (cum ~= nil and roll_len > 0.05) and (#dots - line_n) or 0
     local seg = 1
     for i, dot in ipairs(dots) do
-        if (t.preview ~= nil and i <= use)
+        if (t.preview ~= nil and i <= line_n + path_dots)
         then
-            local px, py, a = nil, nil, 0.85
-            if (use == #dots)
+            local px, py, a, s = nil, nil, 0.85, 0.035
+            if (i > line_n)
             then
                 -- The i-th of the dots spread over the shown share of the path
-                local u = (i - 1) / (use - 1) * roll_share
-                local d = u * path_len
+                local u = (i - line_n - 1) / math.max(1, path_dots - 1)
+                local d = land_d + u * roll_len
                 while (seg < path_n - 1 and cum[seg + 1] < d) do seg = seg + 1 end
                 local span = cum[seg + 1] - cum[seg]
                 local f = span > 1e-6 and ptq_clamp((d - cum[seg]) / span, 0, 1) or 0
                 local pts, k = t.preview.points, (seg - 1) * 3 + 1
                 px = ptq_lerp(pts[k], pts[k + 3], f)
                 py = ptq_lerp(pts[k + 1], pts[k + 4], f)
-                if (roll_share < 1) then a = 0.85 * (1 - u / roll_share) end
+                if (roll_share < 1) then a = 0.85 * (1 - u) end
             else
                 local u = i / (ptq_aim_dots_line + 1)
                 px = ptq_lerp(ox, t.preview.land_x, u)
                 py = ptq_lerp(oy, t.preview.land_y, u)
+                s = 0.045
             end
-            dot.translation = ptq_world(px, py, math.max(0, terrain:height(px, py)) + 0.004)
-            local s = (use == #dots and 0.035 or 0.045) * S
-            dot.scaling = vec3.new(s, s, 1)
+            dot.translation = ptq_world(px, py, ptq_ground_z(px, py, s / 2) + 0.004)
+            dot.scaling = vec3.new(s * S, s * S, 1)
             dot.alpha = a
         else
             dot.alpha = 0
@@ -475,9 +546,9 @@ function ptq_throw_update (dt)
         -- Marker: the landing spread, fainter as it grows
         local T = C.throw
         local lx, ly = t.preview.land_x, t.preview.land_y
-        local spread = ptq_throw_spread(ox, oy, lx, ly)
-        ptq_land_marker.translation = ptq_world(lx, ly, math.max(0, terrain:height(lx, ly)) + 0.006)   -- (the ground plane is flat: not under it in a crater)
+        local spread = ptq_throw_spread(ox, oy, lx, ly, t.loft, role)
         local s = 2 * math.max(spread, T.marker_min) * S * (1 + 0.08 * math.sin(time * 6))
+        ptq_land_marker.translation = ptq_world(lx, ly, ptq_ground_z(lx, ly, s / S / 2) + 0.006)
         ptq_land_marker.scaling = vec3.new(s, s, 1)
         ptq_land_marker.alpha = ptq_lerp(T.marker_alpha[1], T.marker_alpha[2],
             ptq_smoothstep(T.marker_min, T.marker_faint, spread))
@@ -564,6 +635,7 @@ function ptq_throw_update (dt)
 
     ptq_side_update(dt)
     ptq_loft_icons_update(dt, ptq_thrower_role())
+    range_update(dt)
     return thrown
 end
 

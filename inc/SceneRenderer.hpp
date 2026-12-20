@@ -84,6 +84,20 @@ struct PointLight
     SSS::GL::Texture::Shared halo_texture;
 };
 
+// Custom geometry drawn by a SceneRenderer (e.g. Petanque::GrassField),
+// with lighting on: after the opaque texels of the planes & the meshes, depth
+// tested & written (hidden by what's in front of it, hiding what's behind),
+// before the translucent texels. Blending is off; leave depth test & writes
+// on. The renderer rebinds its own program, VAO & textures afterwards.
+class SceneDrawable
+{
+public:
+    virtual ~SceneDrawable() = default;
+    // vp: the camera's view projection (as the planes'), view: its view,
+    // viewport: x, y, width, height (pixels)
+    virtual void drawScene(glm::mat4 const& vp, glm::mat4 const& view, glm::ivec4 const& viewport) = 0;
+};
+
 // Renders a whole 3D scene of planes seen through a (perspective) camera.
 // Lit planes are drawn in two passes: their opaque texels first, in any
 // order, hidden by depth alone (planes of any size, tilted or not); then the
@@ -122,6 +136,9 @@ public:
     // inside their own uv (as blur clamped planes).
     void addMesh(FoldingMap::Shared mesh);
     void removeMesh(FoldingMap::Shared const& mesh);
+    // Custom geometry (see SceneDrawable), drawn in the order added
+    void addDrawable(std::shared_ptr<SceneDrawable> drawable);
+    void removeDrawable(std::shared_ptr<SceneDrawable> const& drawable);
     inline std::vector<FoldingMap::Shared> const& getMeshes() const noexcept { return _meshes; };
 
     // Adds the planes to the renderer, as a new scroll layer. The tiles are
@@ -304,6 +321,12 @@ public:
     // the ball, as a ball turned before rolling. The roll direction is in the
     // texture space: rotate the screen direction by the same angle.
     static void setRollTilt(std::shared_ptr<SSS::GL::PlaneBase> const& plane, float angle);
+    // How much the texture wraps around the ball, 0-1: 0 flat (the texture
+    // as on the plane, not bent by the sphere: straight lines stay straight),
+    // 1 squeezed toward the rim like a ball's surface (1 by default). Both
+    // axes alike: no pole, the texture rolls the same way in any direction.
+    static void setSphereCurve(std::shared_ptr<SSS::GL::PlaneBase> const& plane, float curve);
+    static float getSphereCurve(std::shared_ptr<SSS::GL::PlaneBase> const& plane);
     // Back to no offset & no motion
     static void resetRoll(std::shared_ptr<SSS::GL::PlaneBase> const& plane);
 
@@ -374,6 +397,7 @@ private:
     HotShaders _shadow_mesh_shaders{ "shadow_mesh", "shadow_plane" };
 
     std::vector<FoldingMap::Shared> _meshes;
+    std::vector<std::shared_ptr<SceneDrawable>> _drawables;
     // Instances of the drawn meshes, after the planes' (-1: none). Their
     // front texture is bound to unit 0, their back one to unit 1, their
     // front layers to units 2 to 4, their overlays to units 5 to 7.

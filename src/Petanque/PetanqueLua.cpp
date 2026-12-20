@@ -2,6 +2,8 @@
 // see the README and lua/petanque.lua
 #include "Petanque/PetanqueLua.hpp"
 #include "Petanque/PetanqueSim.hpp"
+#include "Petanque/GrassField.hpp"
+#include "Petanque/TerrainSurface.hpp"
 #include "lua_include.hpp"
 
 using namespace SSS;
@@ -23,6 +25,39 @@ namespace {
         m.color_a = t.get_or("color_a", m.color_a);
         m.color_b = t.get_or("color_b", m.color_b);
         m.grain = t.get_or("grain", m.grain);
+    }
+
+    // A color: 0xRRGGBB, or a vec3 (sRGB 0-1)
+    glm::vec3 read_color(sol::object const& o, glm::vec3 const& fallback)
+    {
+        if (o.is<glm::vec3>())
+            return o.as<glm::vec3>();
+        if (o.get_type() == sol::type::number) {
+            uint32_t const rgb = static_cast<uint32_t>(o.as<double>());
+            return glm::vec3((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff) / 255.f;
+        }
+        return fallback;
+    }
+
+    // Fields of a Lua table over a scuff (missing ones: the defaults)
+    Scuff read_scuff(sol::table const& t)
+    {
+        Scuff s;
+        s.center.x = t.get_or("x", s.center.x);
+        s.center.y = t.get_or("y", s.center.y);
+        s.radius = t.get_or("radius", s.radius);
+        s.fray = t.get_or("fray", s.fray);
+        s.feather = t.get_or("feather", s.feather);
+        s.strength = t.get_or("strength", s.strength);
+        s.patchiness = t.get_or("patchiness", s.patchiness);
+        s.scratches = t.get_or("scratches", s.scratches);
+        s.scratch_scale = t.get_or("scratch_scale", s.scratch_scale);
+        s.angle = t.get_or("angle", s.angle);
+        s.color_a = read_color(t["color_a"], s.color_a);
+        s.color_b = read_color(t["color_b"], s.color_b);
+        s.seed = static_cast<uint32_t>(t.get_or("seed", static_cast<int>(s.seed)));
+        s.core_radius = t.get_or("core_radius", s.core_radius);
+        return s;
     }
 
     sol::table material_table(sol::state_view lua, Material const& m)
@@ -172,6 +207,64 @@ void petanque_setup_lua(sol::state& lua)
         t->setRepeat(true);
         return t;
     };
+    // compose_boule(out, material | nil, grooves | nil, tint 0xRRGGBB, [seed]):
+    // draws into out (repeating) the material image tinted (multiplied by
+    // tint; nil: procedural brushed steel), the grooves image over it by its
+    // alpha (not tinted). Both images tile; out takes the material's size
+    // (else the grooves', else 128). Returns false while a given image is
+    // still loading (drawn without it): call again until true.
+    tex["compose_boule"] = [](GL::Texture* out, sol::object const& material_, sol::object const& grooves_,
+        int tint, sol::optional<int> seed_) {
+        if (!out)
+            return true;
+        uint32_t const seed = static_cast<uint32_t>(seed_.value_or(1));
+        // Pixels of a loaded image, nullptr if none or still loading
+        bool pending = false;
+        auto const image = [&](sol::object const& o, int& w, int& h) -> SSS::RGBA32 const* {
+            if (!o.is<GL::Texture*>() || !o.as<GL::Texture*>())
+                return nullptr;
+            GL::Texture const* t = o.as<GL::Texture*>();
+            t->getCurrentDimensions(w, h);
+            if (w <= 0 || h <= 0 || t->getFrames().empty()
+                || t->getRawPixels(0).size() < static_cast<size_t>(w) * h) {
+                pending = true;
+                return nullptr;
+            }
+            return t->getRawPixels(0).data();
+        };
+        int mw = 0, mh = 0, gw = 0, gh = 0;
+        SSS::RGBA32 const* mat = image(material_, mw, mh);
+        SSS::RGBA32 const* grv = image(grooves_, gw, gh);
+        int const w = mat ? mw : grv ? gw : 128;
+        int const h = mat ? mh : grv ? gh : 128;
+        glm::vec3 const ct = rgb_of(tint);
+        std::vector<SSS::RGBA32> px(static_cast<size_t>(w) * h);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                glm::vec3 c;
+                if (mat) {
+                    SSS::RGBA32 const p = mat[static_cast<size_t>(y) * w + x];
+                    c = glm::vec3(p.r, p.g, p.b) / 255.f;
+                }
+                else {
+                    // Brushed steel: streaks along u
+                    float const u = (x + 0.5f) / w, v = (y + 0.5f) / h;
+                    float const streak = tiled_noise(u * 3.f, v * 64.f, 64, seed) * 0.6f
+                        + tiled_noise(u * 6.f, v * 128.f, 128, seed + 1) * 0.4f;
+                    c = glm::vec3(0.82f + 0.3f * streak);
+                }
+                c *= ct;
+                if (grv) {
+                    SSS::RGBA32 const g = grv[static_cast<size_t>(y * gh / h) * gw + (x * gw / w)];
+                    c = glm::mix(c, glm::vec3(g.r, g.g, g.b) / 255.f, g.a / 255.f);
+                }
+                px[static_cast<size_t>(y) * w + x] = pixel(c, 1.f);
+            }
+        }
+        out->editRawPixels(px.data(), w, h);
+        out->setRepeat(true);
+        return !pending;
+    };
     // shadow(size): soft black disc
     tex["shadow"] = [](int size) {
         size = std::clamp(size, 8, 512);
@@ -302,17 +395,94 @@ void petanque_setup_lua(sol::state& lua)
             texture = GL::Texture::create(std::filesystem::path{ tex.as<std::string>() });
         t.setSwatch(id, texture, tile.value_or(1.f));
     };
+    // setScuff({ x, y, radius, fray, feather, strength, patchiness, scratches,
+    // scratch_scale, angle, color_a, color_b (0xRRGGBB | vec3), seed,
+    // core_radius }): the scuffed patch (the texture only), moved if already
+    // set. clearScuff(): gone.
+    terrain["setScuff"] = [](TerrainMap& t, sol::table const& fields) { t.setScuff(read_scuff(fields)); };
+    terrain["clearScuff"] = &TerrainMap::clearScuff;
+    terrain["has_scuff"] = sol::readonly_property(&TerrainMap::hasScuff);
+    // setScuffTexture(texture | path | nil, [tile = 0]): an image instead of
+    // the scuff's grain, tiled every tile meters (0: stretched over the patch)
+    terrain["setScuffTexture"] = [](TerrainMap& t, sol::object const& tex, sol::optional<float> tile) {
+        GL::Texture::Shared texture;
+        if (tex.is<GL::Texture*>() && tex.as<GL::Texture*>())
+            texture = GL::Texture::get(tex.as<GL::Texture*>());
+        else if (tex.is<std::string>())
+            texture = GL::Texture::create(std::filesystem::path{ tex.as<std::string>() });
+        t.setScuffTexture(texture, tile.value_or(0.f));
+    };
+    // paintImage(texture | path, [{ [id] = 0xRRGGBB }], [blur cells = 1]) -> false
+    // while the image loads (nothing painted): each pixel the material of the
+    // nearest color (default: gravel 0x808080, sand 0xffd800, dirt 0x8b4513,
+    // grass 0x00c000, as in petanque/terrain_materials.png)
+    terrain["paintImage"] = [](TerrainMap& t, sol::object const& tex, sol::optional<sol::table> colors,
+        sol::optional<int> blur) {
+        GL::Texture::Shared texture;
+        if (tex.is<GL::Texture*>() && tex.as<GL::Texture*>())
+            texture = GL::Texture::get(tex.as<GL::Texture*>());
+        else if (tex.is<std::string>())
+            texture = GL::Texture::create(std::filesystem::path{ tex.as<std::string>() });
+        std::array<glm::vec3, MaterialCount> palette{ rgb_of(0x808080), rgb_of(0xffd800),
+            rgb_of(0x8b4513), rgb_of(0x00c000) };
+        if (colors) {
+            for (int m = 0; m < MaterialCount; ++m) {
+                sol::optional<int> c = (*colors)[m];
+                if (c) palette[m] = rgb_of(*c);
+            }
+        }
+        return t.paintImage(texture, palette, blur.value_or(1));
+    };
+    terrain["revision"] = sol::readonly_property(&TerrainMap::getRevision);
     terrain["fill"] = &TerrainMap::fill;
     terrain["paintCircle"] = &TerrainMap::paintCircle;
     terrain["paintRect"] = &TerrainMap::paintRect;
     terrain["paintNoise"] = [](TerrainMap& t, int id, float threshold, float scale, sol::optional<int> seed) {
         t.paintNoise(id, threshold, scale, static_cast<uint32_t>(seed.value_or(1)));
     };
-    terrain["stampCrater"] = &TerrainMap::stampCrater;
+    // stampCrater(x, y, radius, depth, rim, [display_only])
+    terrain["stampCrater"] = [](TerrainMap& t, float x, float y, float radius, float depth, float rim,
+        sol::optional<bool> display_only) {
+        t.stampCrater(x, y, radius, depth, rim, display_only.value_or(false));
+    };
     terrain["disturb"] = &TerrainMap::disturb;
     terrain["resetHeight"] = &TerrainMap::resetHeight;
+    terrain["turn"] = &TerrainMap::turn;
     terrain["relax"] = &TerrainMap::relax;
+    terrain["rake"] = &TerrainMap::rake;
     terrain["height"] = &TerrainMap::height;
+    // The ground as seen (with the dents shown before they're felt)
+    terrain["displayHeight"] = &TerrainMap::displayHeight;
+    terrain["elevation"] = &TerrainMap::elevation;
+    // gradient(x, y) -> dh/dx, dh/dy (slope, meters per meter)
+    terrain["gradient"] = [](TerrainMap const& t, float x, float y) {
+        glm::vec2 const g = t.gradient(x, y);
+        return std::make_tuple(g.x, g.y);
+    };
+    // Relief, see TerrainMap::addElevationNoise & co
+    // addElevationNoise(amplitude m, scale per m, [seed = 1], [octaves = 4], [roughness = 0.45])
+    terrain["addElevationNoise"] = [](TerrainMap& t, float amplitude, float scale, sol::optional<int> seed,
+        sol::optional<int> octaves, sol::optional<float> roughness) {
+        t.addElevationNoise(amplitude, scale, static_cast<uint32_t>(seed.value_or(1)),
+            octaves.value_or(4), roughness.value_or(0.45f));
+    };
+    terrain["addElevationTilt"] = &TerrainMap::addElevationTilt;
+    terrain["flattenElevation"] = &TerrainMap::flattenElevation;
+    // addElevationImage(texture | path, amplitude m) -> false while the image loads
+    terrain["addElevationImage"] = [](TerrainMap& t, sol::object const& tex, float amplitude) {
+        GL::Texture::Shared texture;
+        if (tex.is<GL::Texture*>() && tex.as<GL::Texture*>())
+            texture = GL::Texture::get(tex.as<GL::Texture*>());
+        else if (tex.is<std::string>())
+            texture = GL::Texture::create(std::filesystem::path{ tex.as<std::string>() });
+        return t.addElevationImage(texture, amplitude);
+    };
+    terrain["clearElevation"] = &TerrainMap::clearElevation;
+    // elevationRange() -> lowest, highest (meters)
+    terrain["elevationRange"] = [](TerrainMap const& t) {
+        glm::vec2 const r = t.getElevationRange();
+        return std::make_tuple(r.x, r.y);
+    };
     terrain["dominant"] = &TerrainMap::dominant;
     terrain["disturbance"] = &TerrainMap::disturbance;
     terrain["weights"] = [](TerrainMap const& t, float x, float y) {
@@ -322,6 +492,106 @@ void petanque_setup_lua(sol::state& lua)
     terrain["update"] = &TerrainMap::update;
     // Milliseconds the last update took (recompose + upload)
     terrain["update_ms"] = sol::readonly_property(&TerrainMap::getUpdateMs);
+
+    // Grass blades over the terrain's grass, see Petanque/GrassField.hpp
+    auto grass = lua.new_usertype<GrassField>("GrassField", sol::factories(
+        [](TerrainMap::Shared terrain) { return GrassField::create(std::move(terrain)); }));
+    // setParams({density =, height_min =, ...}): missing fields kept, colors 0xRRGGBB
+    grass["setParams"] = [](GrassField& g, sol::table const& t) {
+        GrassField::Params& p = g.params;
+        p.density = t.get_or("density", p.density);
+        p.max_blades = t.get_or("max_blades", p.max_blades);
+        p.edge_fade = t.get_or("edge_fade", p.edge_fade);
+        p.edge_noise = t.get_or("edge_noise", p.edge_noise);
+        p.border_margin = t.get_or("border_margin", p.border_margin);
+        p.grass_threshold = t.get_or("grass_threshold", p.grass_threshold);
+        p.height_min = t.get_or("height_min", p.height_min);
+        p.height_max = t.get_or("height_max", p.height_max);
+        p.edge_height = t.get_or("edge_height", p.edge_height);
+        p.width = t.get_or("width", p.width);
+        p.clump_scale = t.get_or("clump_scale", p.clump_scale);
+        p.clump_height = t.get_or("clump_height", p.clump_height);
+        p.patch_scale = t.get_or("patch_scale", p.patch_scale);
+        p.patch_holes = t.get_or("patch_holes", p.patch_holes);
+        p.patch_height = t.get_or("patch_height", p.patch_height);
+        p.seed = static_cast<uint32_t>(t.get_or("seed", static_cast<int>(p.seed)));
+        p.bend = t.get_or("bend", p.bend);
+        p.face_camera = t.get_or("face_camera", p.face_camera);
+        p.lay_angle = t.get_or("lay_angle", p.lay_angle);
+        p.wind_strength = t.get_or("wind_strength", p.wind_strength);
+        p.wind_speed = t.get_or("wind_speed", p.wind_speed);
+        p.wind_scale = t.get_or("wind_scale", p.wind_scale);
+        if (sol::optional<sol::table> w = t["wind_dir"])
+            p.wind_dir = glm::vec2((*w).get_or(1, p.wind_dir.x), (*w).get_or(2, p.wind_dir.y));
+        auto const color = [&](char const* key, glm::vec3& c) {
+            if (sol::optional<int> v = t[key]) c = rgb_of(*v);
+        };
+        color("flat_tint", p.flat_tint);
+        if (sol::optional<sol::table> cs = t["colors"]) {
+            for (int i = 0; i < 3; ++i)
+                if (sol::optional<int> v = (*cs)[i + 1]) p.colors[i] = rgb_of(*v);
+        }
+        p.flat_tint_amount = t.get_or("flat_tint_amount", p.flat_tint_amount);
+        p.color_jitter = t.get_or("color_jitter", p.color_jitter);
+        p.base_dark = t.get_or("base_dark", p.base_dark);
+        p.base_height = t.get_or("base_height", p.base_height);
+        p.fade_radius = t.get_or("fade_radius", p.fade_radius);
+        p.fade_inner = t.get_or("fade_inner", p.fade_inner);
+        p.trail_res = t.get_or("trail_res", p.trail_res);
+        p.trail_radius = t.get_or("trail_radius", p.trail_radius);
+        p.trail_recover = t.get_or("trail_recover", p.trail_recover);
+        p.trail_spread = t.get_or("trail_spread", p.trail_spread);
+    };
+    grass["attach"] = &GrassField::attach;
+    grass["detach"] = &GrassField::detach;
+    grass["visible"] = &GrassField::visible;
+    grass["world_scale"] = &GrassField::world_scale;
+    grass["update"] = &GrassField::update;
+    grass["rebuild"] = &GrassField::rebuild;
+    grass["stampBall"] = &GrassField::stampBall;
+    grass["forgetBall"] = &GrassField::forgetBall;
+    grass["clearTrail"] = &GrassField::clearTrail;
+    grass["turnTrail"] = &GrassField::turnTrail;
+    grass["setBareSpot"] = &GrassField::setBareSpot;
+    grass["clearBareSpot"] = &GrassField::clearBareSpot;
+    grass["mask"] = &GrassField::mask;
+    grass["trailAmount"] = &GrassField::trailAmount;
+    grass["blade_count"] = sol::readonly_property(&GrassField::getBladeCount);
+    grass["mask_texture"] = sol::readonly_property(&GrassField::getMaskTexture);
+    grass["trail_texture"] = sol::readonly_property(&GrassField::getTrailTexture);
+
+    // Ground mesh on the relief & its relief view, see Petanque/TerrainSurface.hpp
+    auto surface = lua.new_usertype<TerrainSurface>("TerrainSurface", sol::factories(
+        [](TerrainMap::Shared terrain) { return TerrainSurface::create(std::move(terrain)); }));
+    surface["attach"] = &TerrainSurface::attach;
+    surface["detach"] = &TerrainSurface::detach;
+    surface["visible"] = &TerrainSurface::visible;
+    surface["world_scale"] = &TerrainSurface::world_scale;
+    surface["relief_view"] = &TerrainSurface::relief_view;
+    surface["relief_origin"] = &TerrainSurface::relief_origin;
+    // setRelief({ colors = { 0xRRGGBB x5 }, ground_mix =, contour =, ... }):
+    // missing fields kept
+    surface["setRelief"] = [](TerrainSurface& g, sol::table const& t) {
+        TerrainSurface::Relief& r = g.relief;
+        if (sol::optional<sol::table> colors = t["colors"]) {
+            for (size_t i = 0; i < r.colors.size(); ++i) {
+                sol::optional<int> c = (*colors)[i + 1];
+                if (c) r.colors[i] = rgb_of(*c);
+            }
+        }
+        if (sol::optional<int> c = t["grid_color"]) r.grid_color = rgb_of(*c);
+        r.ground_mix = t.get_or("ground_mix", r.ground_mix);
+        r.contour = t.get_or("contour", r.contour);
+        r.contour_dark = t.get_or("contour_dark", r.contour_dark);
+        r.grid = t.get_or("grid", r.grid);
+        r.grid_width = t.get_or("grid_width", r.grid_width);
+        r.grid_alpha = t.get_or("grid_alpha", r.grid_alpha);
+        r.flow_gain = t.get_or("flow_gain", r.flow_gain);
+        r.flow_max = t.get_or("flow_max", r.flow_max);
+        r.flow_period = t.get_or("flow_period", r.flow_period);
+        r.flat_slope = t.get_or("flat_slope", r.flat_slope);
+        r.reveal_edge = t.get_or("reveal_edge", r.reveal_edge);
+    };
 
     // Court physics, see Petanque/PetanqueSim.hpp
     auto sim = lua.new_usertype<PetanqueSim>("PetanqueSim", sol::factories(
@@ -338,6 +608,10 @@ void petanque_setup_lua(sol::state& lua)
         p.cochonnet_radius = t.get_or("cochonnet_radius", p.cochonnet_radius);
         p.cochonnet_mass = t.get_or("cochonnet_mass", p.cochonnet_mass);
         p.ball_restitution = t.get_or("ball_restitution", p.ball_restitution);
+        p.cochonnet_restitution = t.get_or("cochonnet_restitution", p.cochonnet_restitution);
+        p.cochonnet_roll_friction = t.get_or("cochonnet_roll_friction", p.cochonnet_roll_friction);
+        p.cochonnet_pinch = t.get_or("cochonnet_pinch", p.cochonnet_pinch);
+        p.cochonnet_max_speed = t.get_or("cochonnet_max_speed", p.cochonnet_max_speed);
         p.stop_speed = t.get_or("stop_speed", p.stop_speed);
         p.bounce_min = t.get_or("bounce_min", p.bounce_min);
         p.air_drag = t.get_or("air_drag", p.air_drag);
@@ -355,6 +629,9 @@ void petanque_setup_lua(sol::state& lua)
             { "boule_radius", p.boule_radius }, { "boule_mass", p.boule_mass },
             { "cochonnet_radius", p.cochonnet_radius }, { "cochonnet_mass", p.cochonnet_mass },
             { "ball_restitution", p.ball_restitution }, { "stop_speed", p.stop_speed },
+            { "cochonnet_restitution", p.cochonnet_restitution },
+            { "cochonnet_roll_friction", p.cochonnet_roll_friction }, { "cochonnet_pinch", p.cochonnet_pinch },
+            { "cochonnet_max_speed", p.cochonnet_max_speed },
             { "bounce_min", p.bounce_min }, { "air_drag", p.air_drag }, { "crater_scale", p.crater_scale },
             { "trail_disturb", p.trail_disturb }, { "steer_tau", p.steer_tau },
             { "steer_cutoff", p.steer_cutoff }, { "steer_accel_air", p.steer_accel_air },
@@ -430,6 +707,23 @@ void petanque_setup_lua(sol::state& lua)
             points[i++] = q.z;
         }
         return std::make_tuple(points, p.land.x, p.land.y, p.stop.x, p.stop.y, p.out, p.landed);
+    };
+    // ghostThrow(id, ox, oy, oz, angle, speed, loft, spin, mods | nil, "flight" | "full")
+    // -> points {x1, y1, z1, ...}, land_x, land_y, stop_x, stop_y, out, landed, contact
+    // (the throw run ahead among the balls, the sim left untouched, see PetanqueSim::ghostThrow)
+    sim["ghostThrow"] = [](PetanqueSim& s, int id, float ox, float oy, float oz, float angle, float speed,
+        float loft, float spin, sol::object mods, sol::object mode, sol::this_state ts) {
+        Prediction const p = s.ghostThrow(id, glm::vec3(ox, oy, oz), angle, speed, loft, spin,
+            read_mods(mods), mode.is<std::string>() && mode.as<std::string>() == "full");
+        sol::state_view lua(ts);
+        sol::table points = lua.create_table(static_cast<int>(p.points.size() * 3), 0);
+        int i = 1;
+        for (glm::vec3 const& q : p.points) {
+            points[i++] = q.x;
+            points[i++] = q.y;
+            points[i++] = q.z;
+        }
+        return std::make_tuple(points, p.land.x, p.land.y, p.stop.x, p.stop.y, p.out, p.landed, p.contact);
     };
     // solveSpeed(ox, oy, oz, angle, loft, target_dist, mods | nil, "flight" | "full", [kind]) -> speed
     sim["solveSpeed"] = [](PetanqueSim const& s, float ox, float oy, float oz, float angle, float loft,

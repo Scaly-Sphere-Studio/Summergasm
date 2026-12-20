@@ -74,6 +74,8 @@ function ptq_reveal_pair (G, a, b)
     if (a.id > b.id) then lo, hi, dlo, dhi = b, a, db, da end
     G.percv = G.percv or {}
     G.percv[lo.id .. ":" .. hi.id] = dlo < dhi
+    -- (measured: no more doubt on this pair, see ptq_count_claim)
+    G.percv["m:" .. lo.id .. ":" .. hi.id] = true
     -- A contest won on this pair is void now that it was measured
     local o = G.override
     if (o ~= nil and (o.ball == a.id or o.ball == b.id or o.over == a.id or o.over == b.id)) then G.override = nil end
@@ -226,6 +228,44 @@ function ptq_count_situation (G, plan, k)
     }
 end
 
+-- The count: ball is picked to score next, both teams' picks agreeing on its
+-- team. In the perceived order:
+-- - run: the boules of its team ranked before it, up to the first boule of the
+--   other team: they obviously score first, nobody contests them
+-- - rival: the other team's nearest entry (nil if none); ahead: ranked before
+--   ball (then the run stops there)
+-- - in_range: the rival's team may dispute ball: its boule looks nearer, or
+--   is within its contest window. Not once the pair was measured: then
+--   rival_wins tells if the rival is truly nearer.
+function ptq_count_claim (G, ball)
+    local rank = ptq_ranking(G, true)
+    local claim = { run = {}, ahead = false }
+    for _, e in ipairs(rank) do
+        if (e.ball == ball) then claim.mine = e
+        elseif (e.team ~= ball.team and claim.rival == nil)
+        then
+            claim.rival = e
+            if (claim.mine == nil) then claim.ahead = true end
+        elseif (e.team == ball.team and claim.mine == nil and claim.rival == nil)
+        then
+            table.insert(claim.run, e)
+        end
+    end
+    local r, m = claim.rival, claim.mine
+    if (r == nil or m == nil) then claim.in_range = false return claim end
+    local lo, hi = m.ball.id, r.ball.id
+    if (lo > hi) then lo, hi = hi, lo end
+    local measured = G.percv ~= nil and G.percv["m:" .. lo .. ":" .. hi]
+    if (measured)
+    then
+        claim.in_range = false
+        claim.rival_wins = r.dist < m.dist
+    else
+        claim.in_range = claim.ahead or (r.dist - m.dist < ptq_contest_window(G, r.team))
+    end
+    return claim
+end
+
 -- Dead cochonnet: void mène if both teams still have boules (or neither),
 -- else the team with boules left scores one point per boule
 function ptq_score_dead_cochonnet (G)
@@ -246,10 +286,16 @@ end
 -- between both teams' nearest boules. Inside the window: weighted roll
 -- (unlimited), outside: the once-per-game long shot (nil if spent).
 -- Returns chance, kind ("window" | "longshot")
+-- Gap (meters) under which team may contest with a real chance (its window)
+function ptq_contest_window (G, team)
+    local R = C.rules
+    return ptq_team_has_perk(G, team, "charisme") and R.contest_window_charisme or R.contest_window
+end
+
 function ptq_contest_chance (G, team, gap)
     local R = C.rules
     local charisme = ptq_team_has_perk(G, team, "charisme")
-    local window = charisme and R.contest_window_charisme or R.contest_window
+    local window = ptq_contest_window(G, team)
     if (gap < window)
     then
         local p = 0.5 * (1 - gap / window)

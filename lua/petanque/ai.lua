@@ -48,14 +48,33 @@ end
 -- stop there, "flight" to land there. Avoids throws dying on a border.
 local function solve (x, y, loft, mode, mods)
     local ox, oy, oz = ptq_throw_origin(loft)
-    local angle = math.deg(math.atan(y - oy, x - ox))
-    local dist = math.sqrt((x - ox) ^ 2 + (y - oy) ^ 2)
     local la = C.lofts[loft].angle
-    -- No faster than the player can throw
-    local speed = math.min(sim:solveSpeed(ox, oy, oz, angle, la, dist, mods, mode), C.lofts[loft].max_speed)
-    local _, _, _, _, _, out = sim:predict(ox, oy, oz, angle, speed, la, 0, mods, "full")
-    return angle, speed, out
+    -- Reads the green: aims at (ax, ay), moved by the predicted miss each
+    -- pass (the relief bends & stretches the roll)
+    -- Kept: the first pass, then any closer one that stays in
+    local ax, ay = x, y
+    local best
+    for pass = 1, 4 do
+        local angle = math.deg(math.atan(ay - oy, ax - ox))
+        local dist = math.sqrt((ax - ox) ^ 2 + (ay - oy) ^ 2)
+        -- No faster than the player can throw
+        local speed = math.min(sim:solveSpeed(ox, oy, oz, angle, la, dist, mods, mode), C.lofts[loft].max_speed)
+        local _, lx, ly, sx, sy, out = sim:predict(ox, oy, oz, angle, speed, la, 0, mods, "full")
+        local px, py = lx, ly
+        if (mode == "full") then px, py = sx, sy end
+        local ex, ey = x - (px or x), y - (py or y)
+        local miss = ex * ex + ey * ey
+        if (best == nil or (not out and (best.out or miss < best.miss)))
+        then
+            best = { angle = angle, speed = speed, out = out, miss = miss }
+        end
+        if (out or px == nil or miss < 0.01 ^ 2) then break end
+        ax, ay = ax + ex, ay + ey
+    end
+    return best.angle, best.speed, best.out
 end
+-- (for the autotests)
+ptq_ai_solve = solve
 
 -- The whole decision: { plan, player, angle, speed, loft }. plan / player
 -- given: kept (re-solving with power-up mods)
@@ -101,10 +120,11 @@ end
 function ptq_ai_cochonnet (rng)
     local R = C.rules
     local d = ptq_lerp(R.cochonnet_min + 0.4, R.cochonnet_max - 0.6, rng())
-    local y = (rng() - 0.5) * (L > 0 and W * 0.4 or 1)
     local loft = 2
     local ox, oy, oz = ptq_throw_origin(loft)
-    local tx = C.circle_x + math.sqrt(math.max(d * d - y * y, 0))
+    -- Across: around the court's middle, pulled toward the circle's side
+    local y = 0.5 * oy + (rng() - 0.5) * (L > 0 and W * 0.4 or 1)
+    local tx = ox + math.sqrt(math.max(d * d - (y - oy) ^ 2, 0))
     local angle = math.deg(math.atan(y - oy, tx - ox))
     local speed = sim:solveSpeed(ox, oy, oz, angle, C.lofts[loft].angle, math.sqrt((tx - ox) ^ 2 + (y - oy) ^ 2), nil, "full", "cochonnet")
     local s = skill()
