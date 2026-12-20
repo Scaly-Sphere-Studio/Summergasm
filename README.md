@@ -106,6 +106,9 @@ Scenes are looked up in `lua/` (scripts versioned in this repository, e.g. the p
 | `world_to_screen` | `camera, pos, w, h` | Window pixels `x, y` (y down) of a world point, `nil` behind the camera |
 | `set_camera_rotation` / `get_camera_rotation` | `camera, pitch, yaw` / `camera` | Camera angles in degrees (`camera.rotation` is mis-bound in SSS::GL) |
 | `texture_set_repeat` | `texture, on` | Repeat (wrap) the texture instead of clamping it |
+| `texture_size` | `texture` | Its width & height in pixels (`0, 0` while it loads) |
+| `texture_alpha_grid` | `texture, n, [threshold = 0.05]` | The texture's shape as `n` x `n` cells, rows from the top: `{ [j * n + i + 1] = mean alpha > threshold }`, `nil` while it isn't loaded |
+| `texture_save_png` | `texture, path, [flip]` | Write the texture's first frame as a PNG (read back from the GPU: generated textures too), folders created. `flip`: upside down |
 | `screenshot` | | Save the next frame in `screenshots/` (like F10) |
 | `quit` | | Close the game |
 
@@ -486,16 +489,58 @@ Created with `PointLight.new()`, added with `SceneRenderer:addLight()`. Distance
 | `.light_dir`, `.height_shade`, `.disturb_shade` | `vec3`, number | Slope shading & darkening of disturbed ground |
 | `:setMaterial` / `:getMaterial` | `id, {fields}` / `id` | `roll_friction`, `drag`, `restitution`, `absorb`, `deflection`, `softness`, `disturb_gain`, `grip`, `color_a`, `color_b`, `grain` (see [TerrainMap.hpp](inc/Petanque/TerrainMap.hpp)); missing fields kept |
 | `:setSwatch` | `id, texture \| path \| nil, tile` | An image tiled every `tile` meters instead of the material's grain |
-| `:fill` | `id` | Whole court of one material, flat |
+| `:setScuff` / `:clearScuff` / `.has_scuff` | `{ x, y, radius, fray, feather, strength, patchiness, scratches, scratch_scale, angle, color_a, color_b, seed, core_radius }` / | A scuffed patch drawn into the texture only (frayed edge, holes, streaks; the cells & the grass untouched), fully scuffed within `core_radius`; set again to move it (the throwing circle's, see `circle_scuff` in `config.lua`) |
+| `:setScuffTexture` | `texture \| path \| nil, [tile = 0]` | An image instead of the scuff's grain (its alpha thins the patch): tiled every `tile` meters, `0` stretched over the patch |
+| `:fill` | `id` | Whole court of one material, flat (relief cleared) |
 | `:paintCircle` | `id, x, y, radius, strength, feather` | Weights shifted toward a material in a disc |
 | `:paintRect` | `id, x0, y0, x1, y1, strength, feather` | Same in a rectangle, fading over `feather` meters inside its edges |
 | `:paintNoise` | `id, threshold, scale, [seed]` | Patches where a noise (`scale`: per meter) is over `threshold` |
+| `:paintImage` | `texture, [{ [id] = 0xRRGGBB }], [blur = 1]` | Materials painted in an image (stretched over the court, top = far side), each pixel the material of the nearest color (default: the colors of `petanque/terrain_materials.png`). `false` while the image loads (nothing painted) |
+| `.revision` | *read-only* | Bumped by every change of the materials' layout |
 | `:stampCrater` | `x, y, radius, depth, rim` | Dent with a raised rim, ground disturbed |
 | `:disturb` | `x, y, radius, amount` | Disturbance added in a disc |
-| `:resetHeight` / `:relax` | / `rate, dt` | Flat & untouched again / heal over time |
-| `:height`, `:dominant`, `:disturbance`, `:weights` | `x, y` | Ground at a point (`weights`: 4 values, sum 1) |
+| `:resetHeight` / `:relax` | / `rate, dt` | Marks (craters, disturbance) gone / healing over time; the relief stays |
+| `:addElevationNoise` | `amplitude, scale, [seed = 1], [octaves = 4], [roughness = 0.45]` | Relief: hills & hollows of fbm noise (`scale` bumps per meter, peaks about +- `amplitude` meters), the court's average kept |
+| `:addElevationTilt` | `rise_x, rise_y` | Relief: the court leaning (meters per meter) |
+| `:flattenElevation` | `x, y, radius, feather` | Relief: a level disc (e.g. the throwing circle) |
+| `:addElevationImage` | `texture \| path, amplitude` | Relief from a grey image (stretched over the court; black `-amplitude`, mid grey 0, white `+amplitude`). `false` while it loads |
+| `:clearElevation` / `:elevationRange` | / | Flat relief / its lowest & highest points |
+| `:height`, `:elevation`, `:gradient` | `x, y` | Ground height (relief + marks) / relief alone / slope (`dh/dx, dh/dy`) |
+| `:dominant`, `:disturbance`, `:weights` | `x, y` | Ground at a point (`weights`: 4 values, sum 1) |
 | `:update` | | Recompose what changed & upload. Every frame |
 | `.update_ms` | *read-only* | Time the last `update` took (milliseconds) |
+
+The height is the relief (lasting, the preset's `elevation`, `tilt`, `flatten` & `elevation_image` ops, see `terrain_presets` in `config.lua`) plus the marks of the throws (craters, healing). The balls roll down its slopes.
+
+#### `TerrainSurface`
+
+The ground as a mesh on the terrain's heights ([TerrainSurface.hpp](inc/Petanque/TerrainSurface.hpp), shaders `resources/shaders/petanque_ground.vert` & `.frag`, hot reloaded), with its **relief view**: heights as a color ramp, contour lines and a grid drifting downhill (faster where steeper), as a golf green read before a putt. In game: **E** (or the button) on the player's turn; tunables: `petanque_config.relief_view`.
+
+| Member | Arguments | Description |
+|---|---|---|
+| `TerrainSurface.new` | `terrain` | |
+| `:attach` / `:detach` | `scene` | Drawn by a `SceneRenderer` (after its opaque texels, depth tested) |
+| `.visible`, `.world_scale` | bool, number | As `GrassField`'s |
+| `.relief_view`, `.relief_origin` | number 0-1, `vec2` | Relief view shown (spreading from the origin, court meters) |
+| `:setRelief` | `{fields}` | See `TerrainSurface::Relief`; colors `0xRRGGBB`, missing fields kept |
+
+#### `GrassField`
+
+Cartoon grass blades on the terrain's grass patches ([GrassField.hpp](inc/Petanque/GrassField.hpp), shaders `resources/shaders/petanque_grass.vert` & `.frag`, hot reloaded). They spawn from a mask: 0 off the grass, rising to 1 at `edge_fade` meters inside a patch (the planks are not an edge), rebuilt when the terrain's materials change. Balls on the ground stamp a trail texture the blades read to lie down. Tunables: `petanque_config.grass`.
+
+| Member | Arguments | Description |
+|---|---|---|
+| `GrassField.new` | `terrain` | |
+| `:setParams` | `{fields}` | See `GrassField::Params`; colors `0xRRGGBB`, missing fields kept |
+| `:attach` / `:detach` | `scene` | Drawn by a `SceneRenderer` (after its opaque texels, depth tested) |
+| `.visible`, `.world_scale` | bool, number | World units per meter (`world = ((x - L/2) * S, z * S, -y * S)`) |
+| `:update` | `dt` | Every frame: rebuild if the terrain changed, trail recovery & upload |
+| `:rebuild` | | Spawn again now (after changing spawn params) |
+| `:stampBall` | `id, x, y, radius, grounded` | Every frame per ball: lays the blades down along its motion while on the ground |
+| `:forgetBall` / `:clearTrail` / `:turnTrail` | `id` / / | Trail upkeep (`turnTrail`: with `TerrainMap:turn`) |
+| `:setBareSpot` / `:clearBareSpot` | `x, y, radius` / | No blades within `radius` of a point (the throwing circle, see `circle_grass_clear` in `config.lua`); set again to move it |
+| `:mask`, `:trailAmount` | `x, y` | Spawn mask / how much the blades lie down (0-1) at a point |
+| `.blade_count`, `.mask_texture`, `.trail_texture` | *read-only* | |
 
 #### `PetanqueSim`
 

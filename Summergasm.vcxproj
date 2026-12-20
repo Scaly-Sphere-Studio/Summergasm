@@ -53,6 +53,8 @@
     <ClCompile Include="src\Petanque\TerrainMap.cpp" />
     <ClCompile Include="src\Petanque\PetanqueSim.cpp" />
     <ClCompile Include="src\Petanque\PetanqueLua.cpp" />
+    <ClCompile Include="src\Petanque\GrassField.cpp" />
+    <ClCompile Include="src\Petanque\TerrainSurface.cpp" />
     <ClCompile Include="src\MaterialEditorHost.cpp" />
     <ClCompile Include="src\MapContent.cpp" />
     <ClCompile Include="src\MapOverlay.cpp" />
@@ -83,6 +85,8 @@
     <ClInclude Include="inc\Petanque\TerrainMap.hpp" />
     <ClInclude Include="inc\Petanque\PetanqueSim.hpp" />
     <ClInclude Include="inc\Petanque\PetanqueLua.hpp" />
+    <ClInclude Include="inc\Petanque\GrassField.hpp" />
+    <ClInclude Include="inc\Petanque\TerrainSurface.hpp" />
     <ClInclude Include="inc\GLStateGuard.hpp" />
     <ClInclude Include="inc\MaterialEditorHost.hpp" />
     <ClInclude Include="inc\MapContent.hpp" />

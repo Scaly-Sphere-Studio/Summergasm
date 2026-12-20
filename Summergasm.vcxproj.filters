@@ -88,6 +88,12 @@
     <ClCompile Include="src\Petanque\PetanqueLua.cpp">
       <Filter>Source Files\Petanque</Filter>
     </ClCompile>
+    <ClCompile Include="src\Petanque\GrassField.cpp">
+      <Filter>Source Files\Petanque</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Petanque\TerrainSurface.cpp">
+      <Filter>Source Files\Petanque</Filter>
+    </ClCompile>
     <ClCompile Include="src\MaterialEditorHost.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -193,6 +199,12 @@
       <Filter>Header Files\Petanque</Filter>
     </ClInclude>
     <ClInclude Include="inc\Petanque\PetanqueLua.hpp">
+      <Filter>Header Files\Petanque</Filter>
+    </ClInclude>
+    <ClInclude Include="inc\Petanque\GrassField.hpp">
+      <Filter>Header Files\Petanque</Filter>
+    </ClInclude>
+    <ClInclude Include="inc\Petanque\TerrainSurface.hpp">
       <Filter>Header Files\Petanque</Filter>
     </ClInclude>
     <ClInclude Include="inc\GLStateGuard.hpp">
