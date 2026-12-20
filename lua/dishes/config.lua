@@ -13,8 +13,10 @@ dishes_config = {
     -- Game modes: characters on screen (1: you alone, the camera slides
     -- between the stations; 2 & 3: split screen, the others are AI helpers)
     -- and the stations each one owns at the start. Character 1 is the player.
+    -- in_flight: dishes out of the dirty pile at once (1 player: one, the
+    -- camera following it)
     modes = {
-        [1] = { roles = { { "wash", "rinse", "dry" } } },
+        [1] = { roles = { { "wash", "rinse", "dry" } }, in_flight = 1 },
         [2] = { roles = { { "wash", "rinse" }, { "dry" } } },
         [3] = { roles = { { "wash" }, { "rinse" }, { "dry" } } },
     },
@@ -205,6 +207,21 @@ dishes_config = {
         ring_every = 0.12,
         ring_life = 0.4,
         ring_size = 130,
+    },
+
+    -- Progress piles (see hud.lua), pixels: icons' size, squashed (seen at
+    -- an angle), height between two in a pile, x jitter, distance from the
+    -- window's sides & bottom; seconds flying off / dropping in
+    hud = {
+        icon_size = 120,
+        squash = 0.5,
+        step = 14,
+        jitter = 4,
+        margin = 120,
+        bottom = 150,
+        fly_time = 0.45,
+        drop_time = 0.35,
+        drop_height = 140,
     },
 
     -- Camera sliding from one station to the next (1 player), seconds

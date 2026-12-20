@@ -20,6 +20,7 @@ dsh_dry = {
     hand_x = nil,       -- hand's position (world), smoothed
     hand_y = nil,
     wobble = 0,
+    take = nil,         -- function (): next dish waiting for this station, nil if none
     on_done = nil,      -- function (dish): a dried dish was put away
 }
 
@@ -74,6 +75,12 @@ end
 function dsh_dry_update (dt, cursor)
     local S = dsh_dry
     S.t = S.t + dt
+    -- Free: the next dish from the queue (see flow.lua)
+    if (S.phase == "empty" and S.take ~= nil)
+    then
+        local nd = S.take()
+        if (nd ~= nil) then dsh_dry_receive(nd) end
+    end
     local d = S.dish
 
     local cx, cy, hx, hy

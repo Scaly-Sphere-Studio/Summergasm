@@ -156,35 +156,10 @@ then
     window:addRenderer(dsh_scene)
     window:addRenderer(dsh_ui)
 
-    -- Round, 1 player (M4 brings the queues): a dirty dish into the sink,
-    -- scrubbed, slides to the rinse with the camera, rinsed, then to the
-    -- towel, dried & put away, then the camera slides back to the sink for
-    -- the next one
-    dsh_round = { dealt = 0, washed = 0, rinsed = 0, dried = 0 }
-    function dsh_round_over ()
-        return dsh_round.dried >= C.dish_count
-    end
-    dsh_wash.take = function ()
-        if (dsh_round.dealt >= C.dish_count) then return nil end
-        if (dsh_rinse_busy() or dsh_dry_busy() or dsh_view.station ~= "wash") then return nil end
-        dsh_round.dealt = dsh_round.dealt + 1
-        local kind = C.dish_cycle[(dsh_round.dealt - 1) % #C.dish_cycle + 1]
-        return dsh_dish_new(kind)
-    end
-    dsh_wash.on_done = function (d)
-        dsh_round.washed = dsh_round.washed + 1
-        dsh_rinse_receive(d)
-        dsh_view_go("rinse")
-    end
-    dsh_rinse.on_done = function (d)
-        dsh_round.rinsed = dsh_round.rinsed + 1
-        dsh_dry_receive(d)
-        dsh_view_go("dry")
-    end
-    dsh_dry.on_done = function (d)
-        dsh_round.dried = dsh_round.dried + 1
-        dsh_view_go("wash")
-    end
+    -- The round: dishes from station to station, timer (see flow.lua), the
+    -- progress piles (hud.lua)
+    dsh_require("flow")
+    dsh_require("hud")
 
     -- Characters' hands (1: the player). 1 player: the player's hand at
     -- every station. L switches it.
@@ -249,25 +224,35 @@ then
     dsh_rinse_update(dt, at == "rinse" and cursor or nil)
     dsh_dry_update(dt, at == "dry" and cursor or nil)
     dsh_splash_update(dt)
+    dsh_round_update(dt)
+    dsh_hud_update(dt, ww, wh)
 
-    -- Status of the station in view, dishes done (dried & put away)
-    local done = dsh_round.dried
+    -- Status: the step in view (0 -> 100 %: see dsh_percent), the time; the
+    -- results at the end
+    local R = dsh_round
     local status
     if (dsh_round_over())
     then
-        status = string.format("Terminé ! %d / %d", done, C.dish_count)
-    elseif (at == "dry" and dsh_dry.dish ~= nil)
-    then
-        status = string.format("Sec : %d %%    -    Vaisselle : %d / %d",
-            math.floor(dsh_dry_coverage() * 100 + 0.5), done, C.dish_count)
-    elseif (at == "rinse" and dsh_rinse.dish ~= nil)
-    then
-        status = string.format("Mousse : %d    -    Rincé : %d %%    -    Vaisselle : %d / %d",
-            dsh_foam_count(dsh_rinse.dish), math.floor(dsh_rinse_coverage() * 100 + 0.5),
-            done, C.dish_count)
+        status = string.format("Terminé !  %d / %d en %s", R.dried, C.dish_count, dsh_format_time(R.time))
+        if (R.record and R.best ~= nil)
+        then
+            status = status .. string.format("    -    Record battu ! (avant : %s)", dsh_format_time(R.best))
+        elseif (R.best ~= nil)
+        then
+            status = status .. string.format("    -    Record : %s", dsh_format_time(R.best))
+        end
     else
-        status = string.format("Propre : %d %%    -    Vaisselle : %d / %d",
-            math.floor(dsh_wash_coverage() * 100 + 0.5), done, C.dish_count)
+        local step
+        if (at == "dry" and dsh_dry.dish ~= nil)
+        then
+            step = string.format("Sec : %d %%", dsh_percent(dsh_dry_coverage(), C.dry.done_at))
+        elseif (at == "rinse" and dsh_rinse.dish ~= nil)
+        then
+            step = string.format("Rincé : %d %%", dsh_percent(dsh_rinse_progress(), 1))
+        else
+            step = string.format("Propre : %d %%", dsh_percent(dsh_wash_coverage(), C.wash.done_at))
+        end
+        status = string.format("%s    -    %s", step, dsh_format_time(R.time))
     end
     if (status ~= dsh_status.value)
     then
@@ -275,7 +260,11 @@ then
         dsh_status.area.string = status
     end
     local hint = dsh_hints[at] or ""
-    if (dsh_round_over()) then hint = "Échap : menu" end
+    if (dsh_round_over())
+    then
+        hint = "R : rejouer    -    Échap : menu"
+        if (window:keyIsPressed(GL.KEY_R)) then reload_scene() end
+    end
     if (hint ~= dsh_hint.value)
     then
         dsh_hint.value = hint

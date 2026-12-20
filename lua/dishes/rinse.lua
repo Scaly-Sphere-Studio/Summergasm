@@ -23,6 +23,7 @@ dsh_rinse = {
     gun_y = nil,
     ring_t = 0,         -- time until the next splash ring
     drop_acc = 0,       -- droplets owed (fractional)
+    take = nil,         -- function (): next dish waiting for this station, nil if none
     on_done = nil,      -- function (dish): a rinsed dish left the station
     hand_side = nil,    -- hand of the character working here (dsh_rinse_set_hand)
 }
@@ -71,6 +72,7 @@ end
 function dsh_rinse_receive (d)
     local S = dsh_rinse
     S.dish = d
+    d.foam_total = dsh_foam_count(d)
     S.from_x = d.x
     S.last_u, S.last_v = nil, nil
     set_phase(S, "enter")
@@ -83,6 +85,13 @@ end
 function dsh_rinse_coverage ()
     local d = dsh_rinse.dish
     return d ~= nil and dsh_dish_coverage(d, "wet") or 0
+end
+
+-- Share (0-1) of the foam washed away (1: done)
+function dsh_rinse_progress ()
+    local d = dsh_rinse.dish
+    if (d == nil or (d.foam_total or 0) == 0) then return d ~= nil and 1 or 0 end
+    return 1 - dsh_foam_count(d) / d.foam_total
 end
 
 -- Gun's place for the water to hit (wx, wy) on its plane: the nozzle's tip
@@ -112,6 +121,12 @@ end
 function dsh_rinse_update (dt, cursor)
     local S = dsh_rinse
     S.t = S.t + dt
+    -- Free: the next dish from the queue (see flow.lua)
+    if (S.phase == "empty" and S.take ~= nil)
+    then
+        local nd = S.take()
+        if (nd ~= nil) then dsh_rinse_receive(nd) end
+    end
     local d = S.dish
 
     if (S.phase == "enter")

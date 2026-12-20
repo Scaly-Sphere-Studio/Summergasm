@@ -389,6 +389,69 @@ function tests.m3 ()
     log("done")
 end
 
+-- M4: the flow & the HUD. The dirty pile starts full, the right one
+-- empty; a dish leaving for the sink flies off the left pile; 1 player: one
+-- dish out at a time, the queues empty; each step reads 100 % once done
+-- (coverage / done_at); a dish put away drops on the right pile; the timer
+-- runs, stops at the end, the best time is kept.
+function tests.m4 ()
+    local n = C.dish_count
+    local key = string.format("dishes_best_%dp_%d", dsh_mode, n)
+    game.vars[key] = nil
+    local function status () coroutine.yield() return dsh_status.value or "" end
+
+    check(wait_until(function () return dsh_wash.phase == "work" end, 3), "dish 1 in the sink")
+    wait(C.hud.fly_time + 0.1)
+    check(dsh_hud_dirty_count() == n - 1 and dsh_hud_clean_count() == 0,
+        string.format("piles: %d dirty left, none put away", n - 1))
+    check(dsh_round.time > 0, "the timer runs")
+    check(status():find("Propre : 0 %%") ~= nil, "the sink's step reads 0 %")
+    shot("m4_start")
+
+    -- Half scrubbed: the shown % is coverage / done_at
+    local d = dsh_wash.dish
+    scrub(0.5 - d.radius_uv, 0.5, 2.5, 0.07)
+    local cov = dsh_wash_coverage()
+    local shown = tonumber(status():match("Propre : (%d+) %%"))
+    log("half: coverage %.3f, shown %s %%", cov, tostring(shown))
+    check(shown == math.floor(cov / C.wash.done_at * 100), "shown = coverage / done_at")
+    scrub(0.5, 0.5 + d.radius_uv, 2.5, 0.07)
+    check(d.state == "scrubbed" and dsh_wash_coverage() < 1, "scrubbed below 100 % of the cells")
+    check(status():find("Propre : 100 %%") ~= nil, "a scrubbed dish reads 100 %")
+
+    -- Rinse: 1 player, nothing else out
+    check(wait_until(function () return at("rinse") and dsh_rinse.phase == "work" end, 4), "at the rinse")
+    check(dsh_wash.dish == nil and #dsh_round.queues.rinse == 0 and #dsh_round.queues.dry == 0,
+        "1 player: one dish out, the queues empty")
+    check(dsh_hud_dirty_count() == n - 1, "no other dish left the pile")
+    check(status():find("Rincé : 0 %%") ~= nil, "the rinse reads 0 % at first")
+    rinse_all(6)
+    check(status():find("Rincé : 100 %%") ~= nil, "every bubble gone: 100 %")
+
+    -- Dry
+    check(wait_until(function () return at("dry") and dsh_dry.phase == "work" end, 4), "at the towel")
+    wipe_all(6)
+    check(status():find("Sec : 100 %%") ~= nil, "a dry dish reads 100 %")
+    check(wait_until(function () return dsh_round.dried == 1 end, 3), "dish 1 put away")
+    wait(C.hud.drop_time + 0.1)
+    check(dsh_hud_clean_count() == 1, "it drops on the right pile")
+    shot("m4_one_put_away")
+
+    play_round()
+    wait(C.hud.drop_time + 0.2)
+    check(dsh_hud_dirty_count() == 0 and dsh_hud_clean_count() == n,
+        string.format("piles at the end: none dirty, %d put away", n))
+    local t_end = dsh_round.time
+    wait(0.5)
+    check(dsh_round.finished and dsh_round.time == t_end, "the timer stopped")
+    local st = status()
+    log("end: %s", st)
+    check(st:find("Terminé") ~= nil, "the end shows the results")
+    check(game.vars[key] == math.floor(t_end * 10 + 0.5), "the best time is kept")
+    shot("m4_end")
+    log("done")
+end
+
 co = coroutine.create(tests[test] or function () log("unknown test %s", tostring(test)) end)
 
 function dishes_autotest_step (dt_)
